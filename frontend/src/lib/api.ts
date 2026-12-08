@@ -1,7 +1,6 @@
 import type {
   ArchetypeOverview,
   CVDocument,
-  CVPresetMeta,
   CandidateProfile,
   CompanyResearchResult,
   EngineSettingsStatus,
@@ -12,16 +11,19 @@ import type {
   StudyPlanRecord,
 } from "@/types/rehearse";
 import {
+  staticClearWorkspace,
   staticCreateSession,
+  staticDeleteCV,
   staticDeleteSession,
   staticEvaluateQuestionAnswer,
   staticFetchArchetypes,
   staticFetchOverview,
   staticFetchStudyPlan,
   staticGetEngineStatus,
+  staticGetLatestCV,
   staticGetSession,
   staticListSessions,
-  staticLoadSampleCV,
+  staticParsePastedCV,
   staticResearchCompany,
   staticToggleStudyPlanItem,
   staticUpdateEngineKeys,
@@ -125,45 +127,42 @@ export async function uploadCVFile(file: File): Promise<CVDocument> {
   );
 }
 
-export async function loadSampleCV(): Promise<CVDocument> {
+export async function fetchLatestCV(): Promise<CVDocument | null> {
   return withFallback(
     async () => {
-      const res = await fetch(`${API_BASE}/api/cv/sample`, { method: "POST" });
-      return handleJson<CVDocument>(res);
+      const res = await fetch(`${API_BASE}/api/cv/latest`, { cache: "no-store" });
+      if (res.status === 404) return null;
+      return handleJson<CVDocument | null>(res);
     },
-    () => staticLoadSampleCV()
+    () => staticGetLatestCV()
   );
 }
 
-export async function fetchCVPresets(): Promise<{ presets: CVPresetMeta[] }> {
+export async function uploadPastedCV(rawText: string): Promise<CVDocument> {
   return withFallback(
     async () => {
-      const res = await fetch(`${API_BASE}/api/cv/presets`, { cache: "no-store" });
-      return handleJson<{ presets: CVPresetMeta[] }>(res);
-    },
-    () => ({ presets: [] })
-  );
-}
-
-export async function loadCVPreset(presetId: string): Promise<CVDocument> {
-  return withFallback(
-    async () => {
-      const res = await fetch(`${API_BASE}/api/cv/preset/${encodeURIComponent(presetId)}`, {
+      const res = await fetch(`${API_BASE}/api/cv/text`, {
         method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ raw_text: rawText }),
       });
       return handleJson<CVDocument>(res);
     },
-    () => staticLoadSampleCV()
+    () => staticParsePastedCV(rawText)
   );
 }
 
 export async function deleteCV(docId: string): Promise<void> {
-  if (shouldUseStaticDirect()) return;
-  try {
-    await fetch(`${API_BASE}/api/cv/${docId}`, { method: "DELETE" });
-  } catch {
-    // ignore
-  }
+  await withFallback(
+    async () => {
+      await fetch(`${API_BASE}/api/cv/${docId}`, { method: "DELETE" });
+    },
+    () => staticDeleteCV(docId)
+  );
+}
+
+export async function clearLocalWorkspace(): Promise<void> {
+  await staticClearWorkspace();
 }
 
 export async function fetchArchetypes(): Promise<{

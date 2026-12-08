@@ -1,4 +1,34 @@
 import rawIntelDb from "@/data/company_intelligence.json";
+import {
+  cleanDashes,
+  extractTextFromBrowserFile,
+  parseUniversalCvText,
+} from "@/lib/client-cv-parser";
+import {
+  deleteCvFromSupabase,
+  deleteSessionFromSupabase,
+  fetchLatestCvFromSupabase,
+  fetchSessionsFromSupabase,
+  fetchStudyItemsFromSupabase,
+  syncCvToSupabase,
+  syncSessionToSupabase,
+  syncStudyItemToSupabase,
+} from "@/lib/supabase-client";
+import {
+  dbClearAllWorkspace,
+  dbDeleteCV,
+  dbDeleteSession,
+  dbGetLatestCV,
+  dbGetSession,
+  dbGetSetting,
+  dbListSessions,
+  dbListStudyItems,
+  dbSaveCV,
+  dbSaveSession,
+  dbSaveStudyItem,
+  dbSetSetting,
+  dbToggleStudyItem,
+} from "@/lib/user-db";
 import type {
   ArchetypeOverview,
   CVDocument,
@@ -39,12 +69,6 @@ interface RawArchetype {
   company_grading_rubric?: string[];
   expected_answer_structure?: string;
   coding_and_leetcode_patterns?: string[];
-  signature_questions?: {
-    category: string;
-    short_title: string;
-    question: string;
-    guidance: string[];
-  }[];
 }
 
 interface RawOverride {
@@ -64,28 +88,7 @@ const DB = rawIntelDb as unknown as {
   roles: Record<string, RawRoleInfo>;
 };
 
-const STORAGE_SESSIONS = "rehearse_static_sessions_v1";
-const STORAGE_STUDY = "rehearse_static_study_v1";
-const STORAGE_GEMINI_KEY = "rehearse_browser_gemini_key_v1";
-
-function safeStorageGet<T>(key: string, fallback: T): T {
-  if (typeof window === "undefined") return fallback;
-  try {
-    const raw = window.localStorage.getItem(key);
-    return raw ? (JSON.parse(raw) as T) : fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-function safeStorageSet<T>(key: string, value: T): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    // ignore storage quota failures
-  }
-}
+const SETTING_GEMINI_KEY = "gemini_api_key";
 
 function makeId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -94,24 +97,14 @@ function makeId(): string {
   return `id-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 }
 
-function cleanDashes(text: string): string {
-  return text
-    .replace(/\u2014/g, ", ")
-    .replace(/\u2013/g, "-")
-    .replace(/\ufffd/g, "-")
-    .replace(/\s+,\s+/g, ", ")
-    .replace(/\s{2,}/g, " ")
-    .trim();
-}
-
 function smartTrim(text: string, maxLen: number): string {
   const clean = cleanDashes(text);
-  if (clean.length <= maxLen) return clean.replace(/[ .,:;/(]+$/, "");
+  if (clean.length <= maxLen) return clean.replace(/[ .,:;/(\->]+$/, "");
   let cut = clean.slice(0, maxLen).replace(/\s+\S*$/, "").trim();
   if ((cut.match(/\(/g) || []).length > (cut.match(/\)/g) || []).length) {
     cut = cut.slice(0, cut.lastIndexOf("(")).trim();
   }
-  return cut.replace(/[ .,:;/(-]+$/, "");
+  return cut.replace(/[ .,:;/(\->]+$/, "");
 }
 
 function normalizeCompanyKey(companyName: string): string {
@@ -300,7 +293,7 @@ export function staticResearchCompany(
     {
       index: "03",
       title: cleanDashes(`How ${display} marks answers`),
-      description: cleanDashes(`${arch.short_label} rubric: ${smartTrim(expectedStruct, 105)}.`),
+      description: cleanDashes(`${arch.short_label} rubric: ${smartTrim(expectedStruct, 120)}.`),
     },
   ];
 
@@ -334,113 +327,11 @@ export function staticResearchCompany(
   };
 }
 
-const SAMPLE_CV_TEXT = `MBESA LEPHOTO
-072 880 8192 | tlephoto14@gmail.com | Johannesburg, South Africa | South African Citizen
-
-PROFESSIONAL SUMMARY
-Analytical, ambitious builder pursuing a quantitative BSc in Information Technology: Software Engineering (82.4% average across 19 passed modules, 14 distinctions | Expected Graduation: December 2027). Experienced in SQL (93% Distinction - 100% Final Exam), Python (91% Distinction), building scalable data pipelines, designing metrics semantic layers and executive dashboards (Microsoft Power BI, React/Recharts), and leveraging AI tools cleanly. Ready to own high-impact analytics deliverables end to end as a Data Analyst, Intern at Stripe.`;
-
-function parseProfileFromText(rawText: string): CandidateProfile {
-  const lower = rawText.toLowerCase();
-  const lines = rawText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  const firstLine = lines.find((l) => l.split(/\s+/).length >= 2 && l.split(/\s+/).length <= 4 && !/[@:/|0-9]/.test(l));
-  const candidate_name = firstLine
-    ? firstLine === firstLine.toUpperCase()
-      ? firstLine.replace(/\w\S*/g, (w) => w[0].toUpperCase() + w.slice(1).toLowerCase())
-      : firstLine
-    : "Mbesa Lephoto";
-
-  const skillsList = ["Python", "SQL", "TypeScript", "Java", "C#", ".NET", "React", "Next.js", "FastAPI", "Power BI", "DAX", "PyTorch", "Docker", "AWS", "Linux", "OWASP", "SIEM"];
-  const primary_skills = skillsList.filter((sk) => lower.includes(sk.toLowerCase())).slice(0, 8);
-  if (primary_skills.length === 0) primary_skills.push("Python", "SQL", "TypeScript");
-
-  const projects: { name: string; summary: string; technologies: string[]; scale_or_impact: string }[] = [];
-  for (const ln of lines) {
-    if (ln.includes("|") && !ln.startsWith("072") && !ln.includes("@") && ln.length < 110) {
-      const [name, rest] = ln.split("|", 2);
-      const cleanName = name.trim();
-      if (cleanName.length >= 4 && !/summary|education|skills|experience|projects|certifications|eduvos|quarphix|hexsoftwares/i.test(cleanName)) {
-        projects.push({
-          name: cleanName,
-          summary: `${cleanName} (${rest.trim()})`,
-          technologies: primary_skills.slice(0, 3),
-          scale_or_impact: "",
-        });
-      }
-    }
-  }
-  if (projects.length === 0) {
-    projects.push(
-      {
-        name: "Enterprise Metrics Semantic Layer",
-        summary: "Unified five operational datasets in Power BI with a Star Schema and reusable DAX KPIs.",
-        technologies: ["Power BI", "DAX", "SQL"],
-        scale_or_impact: "Flagged 771 critical stockouts",
-      },
-      {
-        name: "Lightning Webstore",
-        summary: "Fault-tolerant payment processing web application with strict SQL transaction checks.",
-        technologies: ["Python", "Flask", "SQL"],
-        scale_or_impact: "",
-      }
-    );
-  }
-
-  let detected_target_company = "";
-  const masked = lower.replace(/\bmicrosoft\s+(?:excel|word|powerpoint|power\s+bi|sql|azure)\b/g, " ");
-  for (const [ovKey, ov] of Object.entries(DB.company_overrides)) {
-    const escaped = ovKey.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const pre = new RegExp(`\\b(?:at|with|within|through|to|join(?:ing)?|applying\\s+for)\\s+(?:the\\s+)?${escaped}\\b`);
-    const post = new RegExp(`\\b${escaped}(?:'s|s)?\\s+(?:software|graduate|grad|intern|internship|vac|bursary|programme)`);
-    if (pre.test(masked) || post.test(masked)) {
-      detected_target_company = ov.display_name;
-      break;
-    }
-  }
-
-  let detected_target_role = "";
-  if (/data analyst/.test(lower)) detected_target_role = "Data Analyst Intern";
-  else if (/vac work|vacation work/.test(lower)) detected_target_role = "Vacation Work (Vac Work) Student";
-  else if (/grad(?:uate)? programme|software engineering grad/.test(lower)) detected_target_role = "Graduate Software Engineer";
-  else if (/cyber|pentest|soc analyst/.test(lower)) detected_target_role = "Cybersecurity Analyst / Penetration Tester";
-  else if (/project manager|scrum master/.test(lower)) detected_target_role = "Technical Project Manager";
-  else if (/product manager|product intern/.test(lower)) detected_target_role = "Product Management Intern";
-  else detected_target_role = "Graduate Software Engineer";
-
-  return {
-    candidate_name,
-    experience_level: /vac work|vacation work/.test(lower) ? "BSc IT · Vac Work" : /senior|staff/.test(lower) ? "Senior Engineer" : "Final-year BSc IT (SWE)",
-    years_experience: /82\.4%/.test(lower) ? "82.4% avg · 14 distinctions" : "Top Projects & Coursework",
-    location: /cape town/i.test(rawText) ? "Cape Town, Western Cape" : /pretoria/i.test(rawText) ? "Pretoria, Gauteng" : "Midrand, Gauteng",
-    primary_skills,
-    projects: projects.slice(0, 5),
-    education: "BSc Information Technology (Software Engineering)",
-    extraction_method: "Text extracted",
-    projects_summary_line: `Extracted ${projects.length} projects (including ${projects[0].name}) and ${primary_skills.length} core skills.`,
-    detected_target_company,
-    detected_target_role,
-    seniority_track: detectSeniorityTrack(detected_target_role, "", rawText),
-  };
-}
-
-export function staticLoadSampleCV(): CVDocument {
-  return {
-    id: makeId(),
-    filename: "Mbesa_Lephoto_Stripe_Data_Analyst_Intern_CV.pdf",
-    file_type: "PDF",
-    file_size_bytes: 98400,
-    page_count: 3,
-    raw_text: SAMPLE_CV_TEXT,
-    candidate_profile: parseProfileFromText(SAMPLE_CV_TEXT),
-    created_at: new Date().toISOString(),
-  };
-}
-
 async function callBrowserGeminiJson(
   prompt: string,
   inlineFile?: { mimeType: string; data: string }
 ): Promise<Record<string, unknown> | null> {
-  const gemKey = safeStorageGet<string>(STORAGE_GEMINI_KEY, "");
+  const gemKey = await dbGetSetting(SETTING_GEMINI_KEY);
   if (!gemKey) return null;
   const parts: Record<string, unknown>[] = [{ text: prompt }];
   if (inlineFile) {
@@ -454,7 +345,7 @@ async function callBrowserGeminiJson(
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           contents: [{ role: "user", parts }],
-          generationConfig: { temperature: 0.25, responseMimeType: "application/json" },
+          generationConfig: { temperature: 0.2, responseMimeType: "application/json" },
         }),
       }
     );
@@ -470,59 +361,138 @@ async function callBrowserGeminiJson(
   }
 }
 
-export async function staticUploadCVFile(file: File): Promise<CVDocument> {
-  let rawText = "";
-  try {
-    const txt = await file.text();
-    const cleaned = txt.replace(/[^\x20-\x7E\r\n]/g, " ").replace(/\s{3,}/g, "\n").trim();
-    rawText = cleaned.length > 80 ? cleaned.slice(0, 12000) : SAMPLE_CV_TEXT;
-  } catch {
-    rawText = SAMPLE_CV_TEXT;
+export async function staticGetLatestCV(): Promise<CVDocument | null> {
+  const local = await dbGetLatestCV();
+  if (local) return local;
+  const remote = await fetchLatestCvFromSupabase();
+  if (remote) {
+    await dbSaveCV(remote);
+    return remote;
   }
-  let profile = parseProfileFromText(rawText);
+  return null;
+}
 
-  const gemKey = safeStorageGet<string>(STORAGE_GEMINI_KEY, "");
-  if (gemKey && (file.type === "application/pdf" || file.type.startsWith("image/") || file.name.toLowerCase().endsWith(".pdf"))) {
-    try {
-      const buf = await file.arrayBuffer();
-      const bytes = new Uint8Array(buf);
-      let binary = "";
-      for (let i = 0; i < bytes.length; i += 8192) {
-        binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
-      }
-      const b64 = btoa(binary);
-      const mimeType = file.type || (file.name.toLowerCase().endsWith(".pdf") ? "application/pdf" : "image/png");
-      const vision = await callBrowserGeminiJson(
-        `Extract a strict JSON candidate profile from this CV. Keys: candidate_name, experience_level, years_experience, location, education, primary_skills (array), projects (array of {name, summary, technologies, scale_or_impact}), projects_summary_line, detected_target_company, detected_target_role, seniority_track (vac_work|intern_grad|junior|mid_senior). Never use em dashes.`,
-        { mimeType, data: b64 }
+export async function staticDeleteCV(docId: string): Promise<void> {
+  await dbDeleteCV(docId);
+  await deleteCvFromSupabase(docId);
+}
+
+export async function staticClearWorkspace(): Promise<void> {
+  await dbClearAllWorkspace();
+}
+
+export async function staticUploadCVFile(file: File): Promise<CVDocument> {
+  const extracted = await extractTextFromBrowserFile(file);
+
+  if (extracted.fileType === "IMG" && extracted.imageBase64) {
+    const gemKey = await dbGetSetting(SETTING_GEMINI_KEY);
+    if (!gemKey) {
+      throw new Error(
+        "Image CVs require a Gemini API key in Help & resources, or upload a PDF, DOCX, or TXT CV (or paste your CV text)."
       );
-      if (vision && typeof vision.candidate_name === "string") {
-        profile = {
-          ...profile,
-          ...(vision as unknown as CandidateProfile),
-          extraction_method: "Text extracted",
-        };
-      }
-    } catch {
-      // fall back cleanly to local extraction
+    }
+    const vision = await callBrowserGeminiJson(
+      `Extract a strict JSON candidate profile from this CV image. Keys: candidate_name, experience_level, years_experience, location, education, primary_skills (array), projects (array of {name, summary, technologies, scale_or_impact}), work_experience (array), certifications (array), projects_summary_line, detected_target_company, detected_target_role, seniority_track (vac_work|intern_grad|junior|mid_senior). Never use em dashes.`,
+      { mimeType: extracted.imageMimeType || "image/png", data: extracted.imageBase64 }
+    );
+    if (!vision || typeof vision.candidate_name !== "string") {
+      throw new Error("Could not extract CV details from image. Try uploading a PDF or pasting CV text.");
+    }
+    const doc: CVDocument = {
+      id: makeId(),
+      filename: file.name,
+      file_type: "IMG",
+      file_size_bytes: file.size || 64000,
+      page_count: 1,
+      raw_text: extracted.rawText,
+      candidate_profile: {
+        ...(vision as unknown as CandidateProfile),
+        extraction_method: "Text extracted",
+      },
+      created_at: new Date().toISOString(),
+    };
+    await dbSaveCV(doc);
+    await syncCvToSupabase(doc);
+    return doc;
+  }
+
+  if (extracted.rawText.trim().length < 25) {
+    throw new Error(
+      "No readable text was found in this file (it may be a scanned image PDF). Try pasting your CV text or add a Gemini key in Help & resources."
+    );
+  }
+
+  let profile = parseUniversalCvText(extracted.rawText);
+
+  const gemKey = await dbGetSetting(SETTING_GEMINI_KEY);
+  if (gemKey) {
+    const enriched = await callBrowserGeminiJson(
+      `Extract ONLY facts visible on this CV into strict JSON. Keys: candidate_name, experience_level, years_experience, location, education, primary_skills (array up to 10), projects (array of {name, summary, technologies, scale_or_impact}), work_experience (array), certifications (array), projects_summary_line, detected_target_company, detected_target_role, seniority_track (vac_work|intern_grad|junior|mid_senior). Never invent facts or use em dashes.\n\nCV TEXT:\n${extracted.rawText.slice(0, 9000)}`
+    );
+    if (enriched && typeof enriched.candidate_name === "string") {
+      profile = {
+        ...profile,
+        ...(enriched as unknown as CandidateProfile),
+        extraction_method: "Text extracted",
+      };
     }
   }
 
-  const ext = (file.name.split(".").pop() || "PDF").toUpperCase();
-  return {
+  const doc: CVDocument = {
     id: makeId(),
     filename: file.name,
-    file_type: ext.slice(0, 4),
-    file_size_bytes: file.size || 64000,
-    page_count: Math.max(1, Math.min(4, Math.ceil((file.size || 50000) / 35000))),
-    raw_text: rawText,
+    file_type: extracted.fileType,
+    file_size_bytes: file.size || extracted.rawText.length,
+    page_count: extracted.pageCount,
+    raw_text: extracted.rawText,
     candidate_profile: { ...profile, extraction_method: "Text extracted" },
     created_at: new Date().toISOString(),
   };
+
+  await dbSaveCV(doc);
+  await syncCvToSupabase(doc);
+  return doc;
 }
 
-export function staticGetEngineStatus(): EngineSettingsStatus {
-  const gemKey = safeStorageGet<string>(STORAGE_GEMINI_KEY, "");
+export async function staticParsePastedCV(rawText: string): Promise<CVDocument> {
+  const cleaned = cleanDashes(rawText || "");
+  if (cleaned.length < 30) {
+    throw new Error("Please paste at least a short summary or experience section from your CV.");
+  }
+  let profile = parseUniversalCvText(cleaned);
+
+  const gemKey = await dbGetSetting(SETTING_GEMINI_KEY);
+  if (gemKey) {
+    const enriched = await callBrowserGeminiJson(
+      `Extract ONLY facts visible on this CV into strict JSON. Keys: candidate_name, experience_level, years_experience, location, education, primary_skills (array up to 10), projects (array of {name, summary, technologies, scale_or_impact}), work_experience (array), certifications (array), projects_summary_line, detected_target_company, detected_target_role, seniority_track (vac_work|intern_grad|junior|mid_senior). Never invent facts or use em dashes.\n\nCV TEXT:\n${cleaned.slice(0, 9000)}`
+    );
+    if (enriched && typeof enriched.candidate_name === "string") {
+      profile = {
+        ...profile,
+        ...(enriched as unknown as CandidateProfile),
+        extraction_method: "Text extracted",
+      };
+    }
+  }
+
+  const doc: CVDocument = {
+    id: makeId(),
+    filename: "Pasted_CV.txt",
+    file_type: "TXT",
+    file_size_bytes: cleaned.length,
+    page_count: Math.max(1, Math.floor(cleaned.length / 2600) + 1),
+    raw_text: cleaned,
+    candidate_profile: { ...profile, extraction_method: "Text extracted" },
+    created_at: new Date().toISOString(),
+  };
+
+  await dbSaveCV(doc);
+  await syncCvToSupabase(doc);
+  return doc;
+}
+
+export async function staticGetEngineStatus(): Promise<EngineSettingsStatus> {
+  const gemKey = await dbGetSetting(SETTING_GEMINI_KEY);
   return {
     llm: gemKey
       ? { provider: "gemini", model: "gemini-3.1-flash-lite", frontier_enabled: true }
@@ -534,9 +504,9 @@ export function staticGetEngineStatus(): EngineSettingsStatus {
   };
 }
 
-export function staticUpdateEngineKeys(payload: Record<string, string>): EngineSettingsStatus {
+export async function staticUpdateEngineKeys(payload: Record<string, string>): Promise<EngineSettingsStatus> {
   if (payload.GEMINI_API_KEY) {
-    safeStorageSet(STORAGE_GEMINI_KEY, payload.GEMINI_API_KEY.trim());
+    await dbSetSetting(SETTING_GEMINI_KEY, payload.GEMINI_API_KEY.trim());
   }
   return staticGetEngineStatus();
 }
@@ -551,9 +521,24 @@ export async function staticCreateSession(payload: {
   round_focus?: string;
   question_count?: number;
 }): Promise<InterviewSession> {
-  const profile = payload.candidate_profile || parseProfileFromText(payload.cv_raw_text || SAMPLE_CV_TEXT);
-  const research = staticResearchCompany(payload.company_name, payload.target_role, payload.job_description, profile.experience_level);
-  const leadProj = profile.projects?.[0]?.name || "your core software project";
+  const profile: CandidateProfile = payload.candidate_profile ||
+    (payload.cv_raw_text ? parseUniversalCvText(payload.cv_raw_text) : {
+      candidate_name: "Candidate",
+      experience_level: "Tech Applicant",
+      years_experience: "Personal workspace",
+      primary_skills: [],
+      projects: [],
+      education: "",
+      projects_summary_line: "Session generated from target role and job description.",
+    });
+
+  const research = staticResearchCompany(
+    payload.company_name,
+    payload.target_role,
+    payload.job_description,
+    profile.experience_level
+  );
+  const leadProj = profile.projects?.[0]?.name || "a recent technical project you built";
   const secondProj = profile.projects?.[1]?.name || leadProj;
   const topLc = research.coding_and_leetcode_patterns?.[0] || "Two Sum / Hash Map lookup (LeetCode 1)";
   const rubric = research.company_grading_rubric || research.evaluation_bar;
@@ -694,24 +679,31 @@ export async function staticCreateSession(payload: {
     updated_at: now,
   };
 
-  const existing = safeStorageGet<InterviewSession[]>(STORAGE_SESSIONS, []);
-  safeStorageSet(STORAGE_SESSIONS, [session, ...existing.slice(0, 19)]);
+  await dbSaveSession(session);
+  await syncSessionToSupabase(session);
   return session;
 }
 
-export function staticListSessions(): InterviewSession[] {
-  return safeStorageGet<InterviewSession[]>(STORAGE_SESSIONS, []);
+export async function staticListSessions(): Promise<InterviewSession[]> {
+  const local = await dbListSessions();
+  if (local.length > 0) return local;
+  const remote = await fetchSessionsFromSupabase();
+  if (remote && remote.length > 0) {
+    for (const s of remote) await dbSaveSession(s);
+    return remote;
+  }
+  return [];
 }
 
-export function staticGetSession(sessionId: string): InterviewSession {
-  const found = staticListSessions().find((s) => s.id === sessionId);
-  if (!found) throw new Error("Session not found in local workspace.");
+export async function staticGetSession(sessionId: string): Promise<InterviewSession> {
+  const found = await dbGetSession(sessionId);
+  if (!found) throw new Error("Session not found in your workspace database.");
   return found;
 }
 
-export function staticDeleteSession(sessionId: string): void {
-  const filtered = staticListSessions().filter((s) => s.id !== sessionId);
-  safeStorageSet(STORAGE_SESSIONS, filtered);
+export async function staticDeleteSession(sessionId: string): Promise<void> {
+  await dbDeleteSession(sessionId);
+  await deleteSessionFromSupabase(sessionId);
 }
 
 export async function staticEvaluateQuestionAnswer(params: {
@@ -720,10 +712,7 @@ export async function staticEvaluateQuestionAnswer(params: {
   fallbackTranscript: string;
   durationSeconds: number;
 }): Promise<QuestionAttempt> {
-  const sessions = staticListSessions();
-  const sIdx = sessions.findIndex((s) => s.id === params.sessionId);
-  if (sIdx < 0) throw new Error("Session not found.");
-  const session = sessions[sIdx];
+  const session = await staticGetSession(params.sessionId);
   const qIdx = session.questions.findIndex((q) => q.id === params.questionId);
   if (qIdx < 0) throw new Error("Question not found.");
   const question = session.questions[qIdx];
@@ -866,43 +855,54 @@ export async function staticEvaluateQuestionAnswer(params: {
   session.overall_score = scores.length ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : null;
   if (session.questions.every((q) => q.status === "completed")) session.status = "completed";
   session.updated_at = new Date().toISOString();
-  sessions[sIdx] = session;
-  safeStorageSet(STORAGE_SESSIONS, sessions);
 
-  const studyList = safeStorageGet<StudyPlanRecord[]>(STORAGE_STUDY, []);
-  const newStudy: StudyPlanRecord = {
+  await dbSaveSession(session);
+  await syncSessionToSupabase(session);
+
+  const studyRecord: StudyPlanRecord = {
     id: makeId(),
     session_id: session.id,
     company_name: session.company_name,
     target_role: session.target_role,
-    topic: studyItems[0].topic,
-    subtitle: studyItems[0].subtitle,
-    why: studyItems[0].why,
-    search_query_or_resource: studyItems[0].search_query_or_resource,
-    resource_url: studyItems[0].resource_url,
+    topic: evaluation.study_material?.[0]?.topic || studyItems[0].topic,
+    subtitle: evaluation.study_material?.[0]?.subtitle || studyItems[0].subtitle,
+    why: evaluation.study_material?.[0]?.why || studyItems[0].why,
+    search_query_or_resource: evaluation.study_material?.[0]?.search_query_or_resource || studyItems[0].search_query_or_resource,
+    resource_url: evaluation.study_material?.[0]?.resource_url || studyItems[0].resource_url,
     completed: false,
     created_at: new Date().toISOString(),
   };
-  safeStorageSet(STORAGE_STUDY, [newStudy, ...studyList.slice(0, 30)]);
+  await dbSaveStudyItem(studyRecord);
+  await syncStudyItemToSupabase(studyRecord);
   return attempt;
 }
 
-export function staticFetchStudyPlan(): StudyPlanRecord[] {
-  return safeStorageGet<StudyPlanRecord[]>(STORAGE_STUDY, []);
+export async function staticFetchStudyPlan(): Promise<StudyPlanRecord[]> {
+  const local = await dbListStudyItems();
+  if (local.length > 0) return local;
+  const remote = await fetchStudyItemsFromSupabase();
+  if (remote && remote.length > 0) {
+    for (const item of remote) await dbSaveStudyItem(item);
+    return remote;
+  }
+  return [];
 }
 
-export function staticToggleStudyPlanItem(itemId: string, completed: boolean): StudyPlanRecord {
-  const list = staticFetchStudyPlan();
-  const updated = list.map((item) => (item.id === itemId ? { ...item, completed } : item));
-  safeStorageSet(STORAGE_STUDY, updated);
-  return updated.find((i) => i.id === itemId) || list[0];
+export async function staticToggleStudyPlanItem(itemId: string, completed: boolean): Promise<StudyPlanRecord> {
+  const updated = await dbToggleStudyItem(itemId, completed);
+  if (updated) {
+    await syncStudyItemToSupabase(updated);
+    return updated;
+  }
+  throw new Error("Study item not found.");
 }
 
-export function staticFetchOverview(): OverviewStats {
-  const sessions = staticListSessions();
+export async function staticFetchOverview(): Promise<OverviewStats> {
+  const sessions = await staticListSessions();
   const evaluated = sessions.flatMap((s) => s.questions.map((q) => q.latest_attempt).filter((a): a is QuestionAttempt => Boolean(a)));
   const avg = (fn: (a: QuestionAttempt) => number) =>
     evaluated.length ? Math.round(evaluated.reduce((sum, a) => sum + fn(a), 0) / evaluated.length) : 0;
+  const eng = await staticGetEngineStatus();
 
   return {
     sessions_this_week: sessions.length,
@@ -927,8 +927,8 @@ export function staticFetchOverview(): OverviewStats {
       created_at: s.created_at,
       updated_at: s.updated_at,
     })),
-    active_llm: staticGetEngineStatus().llm,
-    active_stt: staticGetEngineStatus().stt,
-    active_tts: staticGetEngineStatus().tts,
+    active_llm: eng.llm,
+    active_stt: eng.stt,
+    active_tts: eng.tts,
   };
 }

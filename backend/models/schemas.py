@@ -12,10 +12,10 @@ class ProjectHighlight(BaseModel):
 
 
 class CandidateProfile(BaseModel):
-    candidate_name: str = "Mbesa Lephoto"
-    experience_level: str = "Final-year BSc IT (SWE)"
-    years_experience: str = "82.4% avg · 14 distinctions"
-    location: str = "Midrand, Gauteng"
+    candidate_name: str = "Candidate"
+    experience_level: str = "Tech Applicant"
+    years_experience: str = ""
+    location: str = ""
     primary_skills: list[str] = Field(default_factory=list)
     projects: list[ProjectHighlight] = Field(default_factory=list)
     work_experience: list[str] = Field(default_factory=list)

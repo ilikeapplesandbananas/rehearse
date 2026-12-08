@@ -16,7 +16,7 @@ CV_PRESETS: dict[str, dict[str, str]] = {
             "dashboards, analyze conversion and return friction, and partner with product and engineering teams."
         ),
         "raw_text": """MBESA LEPHOTO
-072 880 8192 | tlephoto14@gmail.com | LinkedIn | GitHub | Johannesburg, South Africa (Open to International Relocation & Visa Sponsorship) | South African Citizen
+000 000 0000 | candidate@example.com | LinkedIn | GitHub | Johannesburg, South Africa (Open to International Relocation & Visa Sponsorship) | South African Citizen
 
 PROFESSIONAL SUMMARY
 Analytical, ambitious builder pursuing a quantitative BSc in Information Technology: Software Engineering (82.4% average across 19 passed modules, 14 distinctions | Expected Graduation: December 2027). Experienced in SQL (93% Distinction - 100% Final Exam), Python (91% Distinction), building scalable data pipelines, designing metrics semantic layers and executive dashboards (Microsoft Power BI, React/Recharts), and leveraging AI tools to accelerate analysis, modeling, and code validation. Passionate about programmable financial infrastructure, payments, and risk/fraud analytics, with hands-on projects spanning distributed payment processing (Lightning Webstore), real-time anti-spoofing risk scoring (VoiceGuard), and multi-table financial/supply-chain analytics. Ready to own high-impact analytics deliverables end to end as a Data Analyst, Intern at Stripe.
@@ -81,7 +81,7 @@ LEADERSHIP & CERTIFICATIONS
             "clean maintainable code, CI/CD, and Amazon Leadership Principles."
         ),
         "raw_text": """THUTO LEPHOTO
-072 880 8192 | tlephoto14@gmail.com | LinkedIn | GitHub | Midrand, Gauteng | South African Citizen | Open to relocate (Stellenbosch, Century City, Sandton)
+000 000 0000 | candidate@example.com | LinkedIn | GitHub | Midrand, Gauteng | South African Citizen | Open to relocate (Stellenbosch, Century City, Sandton)
 
 PROFESSIONAL SUMMARY
 Customer-obsessed and highly analytical Software Engineering student (82% academic average) passionate about designing and building scalable, cloud-native solutions. Equipped with a strong foundation in Computer Science fundamentals (data structures, algorithms, and object-oriented design), distributed systems, modern GenAI technologies, and operational excellence through hands-on internships and independent projects. Adept at taking ownership of the full software development lifecycle from technical design through to CI/CD deployment while writing clean, maintainable code and critically validating AI-assisted outputs. Eager to solve complex, real-world customer problems and drive innovation as a Software Development Engineer Intern / SDE at Amazon.
@@ -135,7 +135,7 @@ CERTIFICATIONS
             "in Java or C#, OOP, relational databases (SQL), full-stack web dev, Git, and agile teamwork."
         ),
         "raw_text": """MBESA LEPHOTO
-0728808192 | tlephoto14@gmail.com | Midrand, Gauteng
+000 000 0000 | candidate@example.com | Midrand, Gauteng
 
 PROFESSIONAL SUMMARY
 Passionate Software Engineering student immersed in technology over and above formal education, with a strong drive to build software that solves real-world problems. Adept at full-stack development, from modern front-end frameworks to backend databases, with a focus on clean architecture and secure-by-design principles. Eager to bring technical curiosity, client-delivery mindset, and collaborative energy to the BBD Software Engineering Grad Programme.
@@ -191,7 +191,7 @@ CERTIFICATIONS
             "testing, and strong attention to detail."
         ),
         "raw_text": """MBESA LEPHOTO
-072 880 8192 | tlephoto14@gmail.com | Midrand, Gauteng | South African Citizen
+000 000 0000 | candidate@example.com | Midrand, Gauteng | South African Citizen
 
 PROFESSIONAL SUMMARY
 Highly motivated and analytical final-year BSc Information Technology (Software Engineering) student (82% academic average, Top 3 Achiever), locally based in Midrand and seeking my first formal IT career opportunity through Boxfusion's Software Engineering Graduate Programme. Equipped with a strong academic foundation in Object-Oriented Programming (Java/C# transferable principles), Data Structures, Relational Databases (SQL), and full-stack development across React, TypeScript, and Python. Eager to master .NET, Shesha, and complete Microsoft Certifications while growing alongside Boxfusion's engineering teams.
@@ -238,7 +238,7 @@ CERTIFICATIONS
             "data analytics, software integration, risk analysis, and executive stakeholder communication."
         ),
         "raw_text": """MBESA LEPHOTO
-0728808192 | tlephoto14@gmail.com | Midrand, Gauteng
+000 000 0000 | candidate@example.com | Midrand, Gauteng
 
 PROFESSIONAL SUMMARY
 Analytical and self-motivated BSc Information Technology (Software Engineering) final-year student with a passion for solving complex business challenges through technology and data. Experienced in software development, process improvement, and cross-functional teamwork. Ready to launch a consulting career with Deloitte's InfinityX Graduate Programme.
@@ -289,7 +289,7 @@ CERTIFICATIONS
             "business case solving, financial analysis, Excel/PowerPoint/Power BI, SQL, and Python."
         ),
         "raw_text": """MBESA LEPHOTO
-072 880 8192 | tlephoto14@gmail.com | Midrand, Gauteng (Johannesburg Metropolitan Area) | South African Citizen
+000 000 0000 | candidate@example.com | Midrand, Gauteng (Johannesburg Metropolitan Area) | South African Citizen
 
 PROFESSIONAL SUMMARY
 Analytical, client-focused BSc Information Technology (Software Engineering) student (82% average across 19 passed modules, 14 distinctions) available for the VCA Internship in Johannesburg. Combines strong quantitative, financial, and business case solving skills with hands-on experience in Microsoft Excel, PowerPoint, Power BI, SQL (93% Distinction - 100% Exam), Python (91% Distinction), and Machine Learning. Proven ability to gather multi-source data, formulate hypotheses, conduct financial and risk analysis, and translate quantitative findings into executive client recommendations.
@@ -333,7 +333,7 @@ IT Systems & Operations Intern | Quarphix | Jul 2024 - Jan 2025
             "design, and engineering teams in Johannesburg."
         ),
         "raw_text": """MBESA LEPHOTO
-072 880 8192 | tlephoto14@gmail.com | Midrand, Gauteng (Johannesburg Metropolitan Area) | South African Citizen
+000 000 0000 | candidate@example.com | Midrand, Gauteng (Johannesburg Metropolitan Area) | South African Citizen
 
 PROFESSIONAL SUMMARY
 Customer-obsessed, analytical BSc Information Technology (Software Engineering) student (82% average across 19 passed modules, 14 distinctions) with proven experience taking digital products from ideation and concept testing to working MVPs, including shipping a client analytics platform in 2 weeks to secure investor funding and building payment-enabled web software. Combines competitor benchmarking and Customer Value Proposition (CVP) design with Usability Engineering (81% Distinction), Power BI, SQL (93% Distinction), and Python (91% Distinction).
@@ -374,7 +374,7 @@ IT Systems & Operations Intern | Quarphix | Jul 2024 - Jan 2025
             "IT, HR, Operations, and management teams in Sandton."
         ),
         "raw_text": """MBESA LEPHOTO
-072 880 8192 | tlephoto14@gmail.com | Midrand, Gauteng (Commutable to Sandton) | South African Citizen
+000 000 0000 | candidate@example.com | Midrand, Gauteng (Commutable to Sandton) | South African Citizen
 
 PROFESSIONAL SUMMARY
 Innovative and analytical BSc Information Technology (Software Engineering) student (82% average across 19 passed modules, 14 distinctions) seeking the AI Developer Intern (Ref: BSH-334) role at Bluespec Holdings in Sandton. Combines hands-on experience building AI-driven applications, LLM chatbot pipelines (Lowkey AI), and real-time AI detection tools (VoiceGuard, VeriFace AI) with practical enterprise workflow automation (saving 40+ hours per month), Python (91% Distinction), SQL (93% Distinction), and Microsoft Power BI.
@@ -415,7 +415,7 @@ Freelance Software & Dashboard Developer | Self-Employed | 2025 - 2026
             "and Python data cleaning scripts."
         ),
         "raw_text": """MBESA LEPHOTO
-072 880 8192 | tlephoto14@gmail.com | Cape Town, Western Cape | South African Citizen
+000 000 0000 | candidate@example.com | Cape Town, Western Cape | South African Citizen
 
 PROFESSIONAL SUMMARY
 Curious, detail-oriented BSc Information Technology (Software Engineering) student (82% academic average, Top 3 Achiever) eager to turn retail, merchandise, and e-commerce data into actionable insights as a BI Intern at Cape Union Mart International. Brings a strong foundation in SQL, Python, Microsoft Excel, and relational data modelling, paired with practical projects in Power BI dashboards, automated data cleaning, and anomaly validation. Ready to learn Oracle Retail, Retail Insights (RI), and Oracle Analytics Cloud (OAC).
@@ -455,7 +455,7 @@ ICT Youth Development Intern | Sci-Bono Discovery Centre | Mar 2025 - Aug 2025
             "links (TCP/IP, DNS, DHCP, subnetting), execute trouble tickets within SLAs, and uphold safety & Amazon LPs."
         ),
         "raw_text": """MBESA LEPHOTO
-072 880 8192 | tlephoto14@gmail.com | Cape Town, Western Cape | South African Citizen
+000 000 0000 | candidate@example.com | Cape Town, Western Cape | South African Citizen
 
 PROFESSIONAL SUMMARY
 Hands-on, safety-conscious Information Technology student (82% academic average, Top 3 Achiever) with a completed MICTSETA Learnership in Systems and Design and practical experience in enterprise IT infrastructure support, hardware and network diagnostics, Linux environments, and ticket-driven SLA execution. Driven by Amazon's principles of Ownership, Bias for Action, and Insist on the Highest Standards, and eager to maintain mission-critical server and network infrastructure as a Data Center Operations (DCO) Tech Intern at Amazon Data Services South Africa.

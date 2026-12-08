@@ -12,17 +12,19 @@ import TopBar from "@/components/TopBar";
 import VoicePracticeScreen from "@/components/VoicePracticeScreen";
 import {
   createSession,
+  deleteCV,
   deleteSession,
   evaluateQuestionAnswer,
   fetchArchetypes,
   fetchEngineStatus,
+  fetchLatestCV,
   fetchOverview,
   fetchStudyPlan,
   getSession,
   listSessions,
-  loadSampleCV,
   toggleStudyPlanItem,
 } from "@/lib/api";
+import { getSupabaseAuthStatus } from "@/lib/supabase-client";
 import type {
   ArchetypeOverview,
   CVDocument,
@@ -35,19 +37,17 @@ import type {
   StudyPlanRecord,
 } from "@/types/rehearse";
 
-const DEFAULT_JD =
-  "Join Stripe as a Data Analyst Intern working across global programmable financial infrastructure and risk systems. Build scalable SQL and Python data pipelines, design metrics semantic layers and executive dashboards, analyze payment conversion and return friction, and partner with product and engineering teams.";
-
 export default function RehearseApp() {
   const [theme, setTheme] = useState<"dark" | "light">("dark");
   const [activeTab, setActiveTab] = useState<NavTab>("practice");
   const [practiceStage, setPracticeStage] = useState<PracticeStage>("setup");
 
-  // Setup state
+  // Setup state (blank until the user uploads their own CV or selects a target company/role)
   const [cvDoc, setCvDoc] = useState<CVDocument | null>(null);
-  const [companyName, setCompanyName] = useState("Stripe");
-  const [targetRole, setTargetRole] = useState("Data Analyst Intern");
-  const [jobDescription, setJobDescription] = useState(DEFAULT_JD);
+  const [cloudUserLabel, setCloudUserLabel] = useState("");
+  const [companyName, setCompanyName] = useState("");
+  const [targetRole, setTargetRole] = useState("");
+  const [jobDescription, setJobDescription] = useState("");
   const [roundFocus, setRoundFocus] = useState("full_loop");
   const [questionCount, setQuestionCount] = useState(6);
   const [generating, setGenerating] = useState(false);
@@ -93,7 +93,7 @@ export default function RehearseApp() {
     }
   }, []);
 
-  // Initial load: workspace stats, curated archetypes, and sample CV ready-state (matching Figma 01)
+  // Initial load: restore ONLY this user's own workspace CV/sessions from their DB
   useEffect(() => {
     refreshWorkspace();
     fetchArchetypes()
@@ -102,8 +102,24 @@ export default function RehearseApp() {
         setKnownCompanies(res.companies);
       })
       .catch(() => {});
-    loadSampleCV()
-      .then((doc) => setCvDoc(doc))
+    getSupabaseAuthStatus()
+      .then((auth) => {
+        if (auth.user) {
+          const metaName = (auth.user.user_metadata?.full_name as string | undefined) || "";
+          setCloudUserLabel(metaName || auth.user.email?.split("@")[0] || "");
+        }
+      })
+      .catch(() => {});
+    fetchLatestCV()
+      .then((doc) => {
+        if (doc) {
+          setCvDoc(doc);
+          const dc = doc.candidate_profile?.detected_target_company?.trim();
+          const dr = doc.candidate_profile?.detected_target_role?.trim();
+          if (dc) setCompanyName(dc);
+          if (dr) setTargetRole(dr);
+        }
+      })
       .catch(() => {});
   }, [refreshWorkspace]);
 
@@ -212,7 +228,8 @@ export default function RehearseApp() {
     setActiveTab("practice");
   }
 
-  const candidateName = cvDoc?.candidate_profile?.candidate_name || "Mbesa Lephoto";
+  const candidateName =
+    cvDoc?.candidate_profile?.candidate_name || cloudUserLabel || "Guest";
 
   const handleCvLoaded = useCallback((doc: CVDocument) => {
     setCvDoc(doc);
@@ -225,6 +242,13 @@ export default function RehearseApp() {
       setTargetRole(detectedRole);
     }
   }, []);
+
+  const handleRemoveCv = useCallback(async () => {
+    if (cvDoc?.id) {
+      await deleteCV(cvDoc.id);
+    }
+    setCvDoc(null);
+  }, [cvDoc]);
 
   return (
     <div
@@ -268,6 +292,7 @@ export default function RehearseApp() {
             <SetupScreen
               cvDoc={cvDoc}
               onCvLoaded={handleCvLoaded}
+              onRemoveCv={handleRemoveCv}
               companyName={companyName}
               onCompanyNameChange={setCompanyName}
               targetRole={targetRole}
@@ -343,6 +368,29 @@ export default function RehearseApp() {
         engineStatus={engineStatus}
         onStatusUpdated={(status) => {
           setEngineStatus(status);
+          refreshWorkspace();
+        }}
+        onWorkspaceChanged={async () => {
+          const auth = await getSupabaseAuthStatus().catch(() => ({ configured: false, user: null }));
+          if (auth.user) {
+            const metaName = (auth.user.user_metadata?.full_name as string | undefined) || "";
+            setCloudUserLabel(metaName || auth.user.email?.split("@")[0] || "");
+          } else {
+            setCloudUserLabel("");
+          }
+          const latest = await fetchLatestCV().catch(() => null);
+          setCvDoc(latest);
+          if (!latest) {
+            setActiveSession(null);
+            setPracticeStage("setup");
+          } else {
+            if (latest.candidate_profile?.detected_target_company) {
+              setCompanyName(latest.candidate_profile.detected_target_company);
+            }
+            if (latest.candidate_profile?.detected_target_role) {
+              setTargetRole(latest.candidate_profile.detected_target_role);
+            }
+          }
           refreshWorkspace();
         }}
       />

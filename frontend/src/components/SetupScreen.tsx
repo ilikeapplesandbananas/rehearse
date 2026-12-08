@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { loadSampleCV, researchCompany, uploadCVFile } from "@/lib/api";
+import { researchCompany, uploadCVFile, uploadPastedCV } from "@/lib/api";
 import type {
   CVDocument,
   CompanyResearchResult,
@@ -11,6 +11,7 @@ import type {
 interface SetupScreenProps {
   cvDoc: CVDocument | null;
   onCvLoaded: (doc: CVDocument) => void;
+  onRemoveCv: () => Promise<void>;
   companyName: string;
   onCompanyNameChange: (v: string) => void;
   targetRole: string;
@@ -99,6 +100,7 @@ function extractClientJdSignals(jd: string, role: string): string[] {
 export default function SetupScreen({
   cvDoc,
   onCvLoaded,
+  onRemoveCv,
   companyName,
   onCompanyNameChange,
   targetRole,
@@ -118,6 +120,8 @@ export default function SetupScreen({
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState("");
   const [dragActive, setDragActive] = useState(false);
+  const [pasteMode, setPasteMode] = useState(false);
+  const [pastedCvText, setPastedCvText] = useState("");
 
   const [research, setResearch] = useState<CompanyResearchResult | null>(null);
   const [researchLoading, setResearchLoading] = useState(false);
@@ -167,6 +171,7 @@ export default function SetupScreen({
     try {
       const doc = await uploadCVFile(file);
       userEditedJdKeyRef.current = "";
+      setPasteMode(false);
       onCvLoaded(doc);
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : "Failed to parse CV file.");
@@ -175,15 +180,20 @@ export default function SetupScreen({
     }
   }
 
-  async function handleLoadSample() {
+  async function handleParsePastedCv() {
+    if (pastedCvText.trim().length < 30) {
+      setUploadError("Please paste at least a short summary or experience section from your CV.");
+      return;
+    }
     setUploading(true);
     setUploadError("");
     try {
-      const doc = await loadSampleCV();
+      const doc = await uploadPastedCV(pastedCvText);
       userEditedJdKeyRef.current = "";
+      setPasteMode(false);
       onCvLoaded(doc);
     } catch (err) {
-      setUploadError(err instanceof Error ? err.message : "Could not load sample CV.");
+      setUploadError(err instanceof Error ? err.message : "Could not extract pasted CV text.");
     } finally {
       setUploading(false);
     }
@@ -345,14 +355,17 @@ export default function SetupScreen({
                 ) : (
                   <button
                     type="button"
-                    onClick={handleLoadSample}
+                    onClick={() => {
+                      setUploadError("");
+                      setPasteMode((v) => !v);
+                    }}
                     className="h-[28px] px-[10px] rounded-[6px] text-[11px] font-medium cursor-pointer"
                     style={{
                       backgroundColor: "var(--surface-subtle)",
                       color: "var(--text-primary)",
                     }}
                   >
-                    Load sample CV
+                    {pasteMode ? "Upload CV file" : "Paste CV text"}
                   </button>
                 )}
               </div>
@@ -398,20 +411,68 @@ export default function SetupScreen({
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  disabled={uploading}
-                  className="text-[12px] font-medium shrink-0 px-[10px] py-[6px] rounded-[6px] hover:opacity-80 cursor-pointer"
-                  style={{ color: "var(--text-primary)" }}
-                >
-                  {uploading ? "Reading…" : "Replace"}
-                </button>
+                <div className="flex items-center gap-[6px] shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={uploading}
+                    className="text-[12px] font-medium px-[10px] py-[6px] rounded-[6px] hover:opacity-80 cursor-pointer"
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    {uploading ? "Reading…" : "Replace"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onRemoveCv}
+                    disabled={uploading}
+                    className="text-[12px] font-medium px-[10px] py-[6px] rounded-[6px] hover:opacity-80 cursor-pointer"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    Remove
+                  </button>
+                </div>
+              </div>
+            ) : pasteMode ? (
+              <div className="space-y-[10px] mb-[18px]">
+                <textarea
+                  value={pastedCvText}
+                  onChange={(e) => setPastedCvText(e.target.value)}
+                  rows={6}
+                  placeholder="Paste your CV summary, education, skills, work experience, and projects here..."
+                  className="w-full min-h-[140px] rounded-[9px] border px-[14px] py-[12px] text-[13px] leading-[1.5] resize-y focus:outline-none"
+                  style={{
+                    backgroundColor: "var(--surface-subtle)",
+                    borderColor: "var(--border-default)",
+                    color: "var(--text-input)",
+                  }}
+                />
+                <div className="flex items-center justify-end gap-[10px]">
+                  <button
+                    type="button"
+                    onClick={() => setPasteMode(false)}
+                    className="h-[34px] px-[12px] rounded-[7px] text-[12px] font-medium cursor-pointer"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleParsePastedCv}
+                    disabled={uploading || pastedCvText.trim().length < 20}
+                    className="h-[34px] px-[14px] rounded-[7px] text-[12px] font-semibold cursor-pointer disabled:opacity-50"
+                    style={{
+                      backgroundColor: "var(--accent-lime)",
+                      color: "var(--text-on-lime)",
+                    }}
+                  >
+                    {uploading ? "Extracting..." : "Extract my profile"}
+                  </button>
+                </div>
               </div>
             ) : (
               <div
                 onClick={() => fileInputRef.current?.click()}
-                className="rounded-[9px] border border-dashed px-[20px] py-[26px] text-center cursor-pointer mb-[18px] transition-colors"
+                className="rounded-[9px] border border-dashed px-[20px] py-[28px] text-center cursor-pointer mb-[18px] transition-colors"
                 style={{
                   backgroundColor: "var(--surface-subtle)",
                   borderColor: "var(--border-default)",
@@ -421,7 +482,7 @@ export default function SetupScreen({
                   {uploading ? "Extracting your CV..." : "Drop your CV here, or click to upload"}
                 </p>
                 <p className="text-[11px] mt-[4px]" style={{ color: "var(--text-secondary)" }}>
-                  PDF, DOCX, or PNG/JPG · Up to 10 MB · Auto-detects skills, projects & target role
+                  PDF, DOCX, TXT, or PNG/JPG · Up to 10 MB · Auto-detects skills, projects &amp; target role
                 </p>
               </div>
             )}
@@ -443,6 +504,7 @@ export default function SetupScreen({
 
                 <div className="flex flex-wrap gap-[9px] mb-[14px]">
                   {[
+                    profile.candidate_name !== "Candidate" ? profile.candidate_name : "",
                     profile.experience_level,
                     profile.years_experience,
                     profile.location,

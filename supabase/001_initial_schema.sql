@@ -1,14 +1,14 @@
 -- =============================================================================
--- REHEARSE — Supabase PostgreSQL Schema & Storage Migration
+-- REHEARSE - Supabase PostgreSQL Schema & Row-Level Security Migration
 -- =============================================================================
--- Run this in your Supabase SQL Editor when deploying to production.
+-- Run this in your Supabase SQL Editor when enabling multi-user cloud storage.
 
 create extension if not exists "pgcrypto";
 
 -- 1. User Profiles
 create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
-  full_name text not null default 'Alex Morgan',
+  full_name text not null default 'Candidate',
   workspace_label text not null default 'Personal workspace',
   weekly_goal int not null default 3,
   created_at timestamptz not null default now(),
@@ -18,9 +18,9 @@ create table if not exists public.profiles (
 -- 2. Uploaded CV Documents (with parsed candidate profile)
 create table if not exists public.cv_documents (
   id uuid primary key default gen_random_uuid(),
-  user_id uuid references public.profiles(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
   filename text not null,
-  file_type text not null check (file_type in ('PDF', 'DOCX', 'TXT')),
+  file_type text not null check (file_type in ('PDF', 'DOCX', 'TXT', 'MD', 'IMG')),
   file_size_bytes int not null default 0,
   page_count int not null default 1,
   storage_path text,
@@ -45,7 +45,7 @@ create table if not exists public.company_research_cache (
 -- 4. Interview Sessions
 create table if not exists public.interview_sessions (
   id uuid primary key default gen_random_uuid(),
-  user_id uuid references public.profiles(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
   cv_document_id uuid references public.cv_documents(id) on delete set null,
   company_name text not null,
   target_role text not null,
@@ -99,9 +99,11 @@ create table if not exists public.question_attempts (
 -- 7. Personal Study Plan Items
 create table if not exists public.study_items (
   id uuid primary key default gen_random_uuid(),
-  user_id uuid references public.profiles(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
   session_id uuid references public.interview_sessions(id) on delete cascade,
   question_id uuid references public.session_questions(id) on delete set null,
+  company_name text not null default '',
+  target_role text not null default '',
   topic text not null,
   subtitle text not null default '',
   why text not null,
@@ -111,7 +113,7 @@ create table if not exists public.study_items (
   created_at timestamptz not null default now()
 );
 
--- Row Level Security (enable when Supabase Auth is configured)
+-- Row Level Security: every user accesses only their own records
 alter table public.profiles enable row level security;
 alter table public.cv_documents enable row level security;
 alter table public.interview_sessions enable row level security;
@@ -119,7 +121,47 @@ alter table public.session_questions enable row level security;
 alter table public.question_attempts enable row level security;
 alter table public.study_items enable row level security;
 
--- Storage bucket for private CVs and optional audio clips
+create policy "Users manage own profile" on public.profiles
+  for all using (auth.uid() = id) with check (auth.uid() = id);
+
+create policy "Users manage own CVs" on public.cv_documents
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+create policy "Users manage own sessions" on public.interview_sessions
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+create policy "Users manage own session questions" on public.session_questions
+  for all using (
+    exists (
+      select 1 from public.interview_sessions s
+      where s.id = session_id and s.user_id = auth.uid()
+    )
+  )
+  with check (
+    exists (
+      select 1 from public.interview_sessions s
+      where s.id = session_id and s.user_id = auth.uid()
+    )
+  );
+
+create policy "Users manage own question attempts" on public.question_attempts
+  for all using (
+    exists (
+      select 1 from public.interview_sessions s
+      where s.id = session_id and s.user_id = auth.uid()
+    )
+  )
+  with check (
+    exists (
+      select 1 from public.interview_sessions s
+      where s.id = session_id and s.user_id = auth.uid()
+    )
+  );
+
+create policy "Users manage own study items" on public.study_items
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+-- Storage bucket for private CVs
 insert into storage.buckets (id, name, public)
 values ('rehearse-cvs', 'rehearse-cvs', false)
 on conflict (id) do nothing;

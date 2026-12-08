@@ -175,6 +175,23 @@ def get_cv_document(doc_id: str) -> dict[str, Any] | None:
         }
 
 
+def get_latest_cv_document() -> dict[str, Any] | None:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM cv_documents ORDER BY created_at DESC LIMIT 1").fetchone()
+        if not row:
+            return None
+        return {
+            "id": row["id"],
+            "filename": row["filename"],
+            "file_type": row["file_type"],
+            "file_size_bytes": row["file_size_bytes"],
+            "page_count": row["page_count"],
+            "raw_text": row["raw_text"],
+            "candidate_profile": json.loads(row["candidate_profile_json"]),
+            "created_at": row["created_at"],
+        }
+
+
 def delete_cv_document(doc_id: str) -> bool:
     with get_conn() as conn:
         cur = conn.execute("DELETE FROM cv_documents WHERE id = ?", (doc_id,))

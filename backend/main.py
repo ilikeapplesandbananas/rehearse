@@ -27,7 +27,6 @@ from services.company_research import (
     research_company_and_role,
 )
 from services.cv_parser import (
-    SAMPLE_CV_TEXT,
     extract_jd_signals,
     extract_profile_heuristic,
     extract_profile_with_computer_vision,
@@ -38,6 +37,7 @@ from services.database import (
     delete_cv_document,
     delete_session_record,
     get_cv_document,
+    get_latest_cv_document,
     get_overview_stats,
     get_session_record,
     init_db,
@@ -201,6 +201,39 @@ async def load_sample_cv() -> CVDocumentResponse:
     return await load_cv_preset("stripe_data_analyst")
 
 
+class PastedCVRequest(BaseModel):
+    raw_text: str = ""
+
+
+@app.post("/api/cv/text", response_model=CVDocumentResponse)
+async def upload_pasted_cv(req: PastedCVRequest) -> CVDocumentResponse:
+    raw_text = req.raw_text.strip()
+    if len(raw_text) < 25:
+        raise HTTPException(
+            status_code=422,
+            detail="Please paste at least a short summary or experience section from your CV.",
+        )
+    heuristic = extract_profile_heuristic(raw_text)
+    profile = await extract_profile_with_computer_vision(raw_text, [], heuristic)
+    saved = save_cv_document(
+        filename="Pasted_CV.txt",
+        file_type="TXT",
+        file_size_bytes=len(raw_text.encode("utf-8")),
+        page_count=max(1, len(raw_text) // 2600 + 1),
+        raw_text=raw_text,
+        candidate_profile=profile.model_dump(),
+    )
+    return CVDocumentResponse(**saved)
+
+
+@app.get("/api/cv/latest")
+def fetch_latest_cv() -> dict[str, Any] | None:
+    doc = get_latest_cv_document()
+    if not doc:
+        raise HTTPException(status_code=404, detail="No CV uploaded yet.")
+    return doc
+
+
 @app.delete("/api/cv/{doc_id}")
 def remove_cv(doc_id: str) -> dict[str, bool]:
     return {"deleted": delete_cv_document(doc_id)}
@@ -248,8 +281,17 @@ async def create_interview_session(req: CreateSessionRequest) -> InterviewSessio
             candidate_profile = CandidateProfile(**doc["candidate_profile"])
 
     if not candidate_profile:
-        cv_raw_text = cv_raw_text or SAMPLE_CV_TEXT
-        candidate_profile = extract_profile_heuristic(cv_raw_text)
+        if cv_raw_text.strip():
+            candidate_profile = extract_profile_heuristic(cv_raw_text)
+        else:
+            candidate_profile = CandidateProfile(
+                candidate_name="Candidate",
+                experience_level="Tech Applicant",
+                years_experience="",
+                primary_skills=[],
+                projects=[],
+                projects_summary_line="Session created from target company and role.",
+            )
 
     company_research = await research_company_and_role(
         company_name=req.company_name,

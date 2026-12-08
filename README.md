@@ -105,6 +105,12 @@ Open **`http://localhost:3000`** in your browser.
 
 ---
 
-## GitHub Pages Mode
+## GitHub Pages & Per-User Private Workspace Database
 
-When deployed as a static site on GitHub Pages (`https://ilikeapplesandbananas.github.io/rehearse/`), the frontend includes an embedded client-side engine (`frontend/src/lib/static-fallback.ts`) backed by `frontend/src/data/company_intelligence.json` and `localStorage` persistence. You can also enter a personal `GEMINI_API_KEY` inside **Help & resources** in the browser to enable live Gemini question generation, grading, and PDF/image parsing directly from the static site.
+When visiting the deployed website ([https://ilikeapplesandbananas.github.io/rehearse/](https://ilikeapplesandbananas.github.io/rehearse/)), every user starts with a clean, private workspace to upload **their own** CV and practice their own target roles:
+
+- **Browser-Side Universal CV Parsing (`pdfjs-dist` + `mammoth`)**: Extracts text directly in the browser from PDF, DOCX, TXT, or pasted CV text (`frontend/src/lib/client-cv-parser.ts`), detecting each user's skills, projects, target company/role, and seniority level.
+- **Private IndexedDB Persistence (`frontend/src/lib/user-db.ts`)**: Stores each visitor's own uploaded CV, interview sessions, answer evaluations, and study plan inside their browser's IndexedDB (`rehearse_user_db`), with one-click `"Remove"` and `"Clear my data"` controls.
+- **Optional Supabase Cloud Database & Auth (`frontend/src/lib/supabase-client.ts`)**: Visitors or self-hosters can connect a Supabase project (`supabase/001_initial_schema.sql` with PostgreSQL Row-Level Security) in **Help & resources** to sign in and sync their CVs, sessions, and study plans across devices.
+- **Optional Browser-to-Gemini Key**: Users can enter their own `GEMINI_API_KEY` inside **Help & resources** to enable live Gemini question generation, evaluation, and image CV reading directly from the static website.
+

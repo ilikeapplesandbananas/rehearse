@@ -1,7 +1,14 @@
 "use client";
 
-import React, { useState } from "react";
-import { updateEngineKeys } from "@/lib/api";
+import React, { useEffect, useState } from "react";
+import { clearLocalWorkspace, updateEngineKeys } from "@/lib/api";
+import {
+  getSupabaseAuthStatus,
+  saveSupabaseCreds,
+  supabaseSignIn,
+  supabaseSignOut,
+  supabaseSignUp,
+} from "@/lib/supabase-client";
 import type { EngineSettingsStatus } from "@/types/rehearse";
 
 interface HelpModalProps {
@@ -9,6 +16,7 @@ interface HelpModalProps {
   onClose: () => void;
   engineStatus: EngineSettingsStatus | null;
   onStatusUpdated: (status: EngineSettingsStatus) => void;
+  onWorkspaceChanged?: () => Promise<void> | void;
 }
 
 export default function HelpModal({
@@ -16,6 +24,7 @@ export default function HelpModal({
   onClose,
   engineStatus,
   onStatusUpdated,
+  onWorkspaceChanged,
 }: HelpModalProps) {
   const [geminiKey, setGeminiKey] = useState("");
   const [anthropicKey, setAnthropicKey] = useState("");
@@ -24,6 +33,27 @@ export default function HelpModal({
   const [tavilyKey, setTavilyKey] = useState("");
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
+
+  // Optional Supabase cloud DB & Auth state
+  const [sbConfigured, setSbConfigured] = useState(false);
+  const [sbUserEmail, setSbUserEmail] = useState("");
+  const [sbUrl, setSbUrl] = useState("");
+  const [sbAnonKey, setSbAnonKey] = useState("");
+  const [authEmail, setAuthEmail] = useState("");
+  const [authPassword, setAuthPassword] = useState("");
+  const [authName, setAuthName] = useState("");
+  const [dbBusy, setDbBusy] = useState(false);
+  const [dbMessage, setDbMessage] = useState("");
+
+  useEffect(() => {
+    if (!open) return;
+    getSupabaseAuthStatus()
+      .then((res) => {
+        setSbConfigured(res.configured);
+        setSbUserEmail(res.user?.email || "");
+      })
+      .catch(() => {});
+  }, [open]);
 
   if (!open) return null;
 
@@ -46,7 +76,7 @@ export default function HelpModal({
       setOpenaiKey("");
       setDeepgramKey("");
       setTavilyKey("");
-      setMessage("Saved to local backend .env and activated immediately.");
+      setMessage("API key saved privately for this workspace and activated immediately.");
     } catch (err) {
       setMessage(err instanceof Error ? err.message : "Failed to save keys.");
     } finally {
@@ -175,10 +205,10 @@ export default function HelpModal({
         {/* Key form */}
         <form onSubmit={handleSaveKeys} className="space-y-[14px]">
           <p className="text-[12px] leading-relaxed" style={{ color: "var(--text-secondary)" }}>
-            Connect a frontier LLM (<strong style={{ color: "var(--text-primary)" }}>Gemini 2.5 Pro</strong>,{" "}
+            Connect a frontier LLM (<strong style={{ color: "var(--text-primary)" }}>Gemini 3.1 Flash Lite</strong>,{" "}
             <strong style={{ color: "var(--text-primary)" }}>Claude Sonnet 4</strong>, or{" "}
-            <strong style={{ color: "var(--text-primary)" }}>OpenAI GPT-4.1</strong>) and{" "}
-            <strong style={{ color: "var(--text-primary)" }}>Deepgram Nova-3</strong> (for exact word-level pause timestamps and verbatim filler capture). Keys are stored locally in <code className="text-[11px]">backend/.env</code>.
+            <strong style={{ color: "var(--text-primary)" }}>OpenAI GPT-4o</strong>) and{" "}
+            <strong style={{ color: "var(--text-primary)" }}>Deepgram Nova</strong> for enhanced audio capture. On the hosted website, keys stay strictly in your browser; locally they save to <code className="text-[11px]">backend/.env</code>.
           </p>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-[12px]">
@@ -296,6 +326,236 @@ export default function HelpModal({
             </button>
           </div>
         </form>
+
+        {/* Personal Workspace Database & Optional Supabase Sync */}
+        <div
+          className="mt-[24px] pt-[20px] border-t space-y-[12px]"
+          style={{ borderColor: "var(--border-default)" }}
+        >
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <p
+                className="text-[10px] font-semibold uppercase tracking-[0.06em]"
+                style={{ color: "var(--text-list-index)" }}
+              >
+                PERSONAL WORKSPACE DATABASE
+              </p>
+              <p className="text-[12px] mt-[4px]" style={{ color: "var(--text-secondary)" }}>
+                {sbUserEmail
+                  ? `Cloud sync active as ${sbUserEmail} (backed by Supabase + IndexedDB).`
+                  : "Your CV, sessions, and study plan are stored privately in your own browser database (IndexedDB)."}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={dbBusy}
+              onClick={async () => {
+                setDbBusy(true);
+                setDbMessage("");
+                try {
+                  await clearLocalWorkspace();
+                  if (onWorkspaceChanged) await onWorkspaceChanged();
+                  setDbMessage("Cleared all local CV, session, and study plan records.");
+                } finally {
+                  setDbBusy(false);
+                }
+              }}
+              className="h-[30px] px-[10px] rounded-[6px] text-[11px] font-medium shrink-0 cursor-pointer"
+              style={{
+                backgroundColor: "var(--surface-subtle)",
+                color: "var(--text-warning)",
+              }}
+            >
+              Clear my data
+            </button>
+          </div>
+
+          {!sbConfigured ? (
+            <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-[8px] items-end">
+              <div>
+                <label className="block text-[10px] font-medium mb-[4px]" style={{ color: "var(--text-secondary)" }}>
+                  Supabase Project URL (optional cloud sync)
+                </label>
+                <input
+                  type="url"
+                  value={sbUrl}
+                  onChange={(e) => setSbUrl(e.target.value)}
+                  placeholder="https://xxx.supabase.co"
+                  className="w-full h-[34px] rounded-[6px] border px-[10px] text-[11px] focus:outline-none"
+                  style={{
+                    backgroundColor: "var(--bg-canvas)",
+                    borderColor: "var(--border-default)",
+                    color: "var(--text-primary)",
+                  }}
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-medium mb-[4px]" style={{ color: "var(--text-secondary)" }}>
+                  Supabase Anon Key
+                </label>
+                <input
+                  type="password"
+                  value={sbAnonKey}
+                  onChange={(e) => setSbAnonKey(e.target.value)}
+                  placeholder="eyJ..."
+                  className="w-full h-[34px] rounded-[6px] border px-[10px] text-[11px] focus:outline-none"
+                  style={{
+                    backgroundColor: "var(--bg-canvas)",
+                    borderColor: "var(--border-default)",
+                    color: "var(--text-primary)",
+                  }}
+                />
+              </div>
+              <button
+                type="button"
+                disabled={dbBusy || !sbUrl.trim() || !sbAnonKey.trim()}
+                onClick={async () => {
+                  setDbBusy(true);
+                  setDbMessage("");
+                  try {
+                    await saveSupabaseCreds(sbUrl, sbAnonKey);
+                    const status = await getSupabaseAuthStatus();
+                    setSbConfigured(status.configured);
+                    setDbMessage("Supabase connected. Sign in or create an account below to sync across devices.");
+                  } finally {
+                    setDbBusy(false);
+                  }
+                }}
+                className="h-[34px] px-[12px] rounded-[6px] text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                style={{
+                  backgroundColor: "var(--surface-subtle)",
+                  color: "var(--text-primary)",
+                }}
+              >
+                Connect DB
+              </button>
+            </div>
+          ) : sbUserEmail ? (
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px]" style={{ color: "var(--text-success)" }}>
+                Signed in as {sbUserEmail}
+              </span>
+              <button
+                type="button"
+                disabled={dbBusy}
+                onClick={async () => {
+                  setDbBusy(true);
+                  await supabaseSignOut();
+                  setSbUserEmail("");
+                  if (onWorkspaceChanged) await onWorkspaceChanged();
+                  setDbMessage("Signed out of Supabase cloud sync.");
+                  setDbBusy(false);
+                }}
+                className="h-[30px] px-[10px] rounded-[6px] text-[11px] font-medium cursor-pointer"
+                style={{
+                  backgroundColor: "var(--surface-subtle)",
+                  color: "var(--text-primary)",
+                }}
+              >
+                Sign out
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-[8px]">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-[8px]">
+                <input
+                  type="text"
+                  value={authName}
+                  onChange={(e) => setAuthName(e.target.value)}
+                  placeholder="Your name (for sign up)"
+                  className="h-[34px] rounded-[6px] border px-[10px] text-[11px] focus:outline-none"
+                  style={{
+                    backgroundColor: "var(--bg-canvas)",
+                    borderColor: "var(--border-default)",
+                    color: "var(--text-primary)",
+                  }}
+                />
+                <input
+                  type="email"
+                  value={authEmail}
+                  onChange={(e) => setAuthEmail(e.target.value)}
+                  placeholder="Email address"
+                  className="h-[34px] rounded-[6px] border px-[10px] text-[11px] focus:outline-none"
+                  style={{
+                    backgroundColor: "var(--bg-canvas)",
+                    borderColor: "var(--border-default)",
+                    color: "var(--text-primary)",
+                  }}
+                />
+                <input
+                  type="password"
+                  value={authPassword}
+                  onChange={(e) => setAuthPassword(e.target.value)}
+                  placeholder="Password"
+                  className="h-[34px] rounded-[6px] border px-[10px] text-[11px] focus:outline-none"
+                  style={{
+                    backgroundColor: "var(--bg-canvas)",
+                    borderColor: "var(--border-default)",
+                    color: "var(--text-primary)",
+                  }}
+                />
+              </div>
+              <div className="flex items-center gap-[8px]">
+                <button
+                  type="button"
+                  disabled={dbBusy || !authEmail || !authPassword}
+                  onClick={async () => {
+                    setDbBusy(true);
+                    setDbMessage("");
+                    try {
+                      const res = await supabaseSignIn(authEmail, authPassword);
+                      setSbUserEmail(res.user?.email || authEmail);
+                      setDbMessage(res.message);
+                      if (onWorkspaceChanged) await onWorkspaceChanged();
+                    } catch (err) {
+                      setDbMessage(err instanceof Error ? err.message : "Sign in failed.");
+                    } finally {
+                      setDbBusy(false);
+                    }
+                  }}
+                  className="h-[32px] px-[12px] rounded-[6px] text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                  style={{
+                    backgroundColor: "var(--accent-lime)",
+                    color: "var(--text-on-lime)",
+                  }}
+                >
+                  Sign in
+                </button>
+                <button
+                  type="button"
+                  disabled={dbBusy || !authEmail || !authPassword}
+                  onClick={async () => {
+                    setDbBusy(true);
+                    setDbMessage("");
+                    try {
+                      const res = await supabaseSignUp(authEmail, authPassword, authName);
+                      setSbUserEmail(res.user?.email || "");
+                      setDbMessage(res.message);
+                      if (onWorkspaceChanged) await onWorkspaceChanged();
+                    } catch (err) {
+                      setDbMessage(err instanceof Error ? err.message : "Sign up failed.");
+                    } finally {
+                      setDbBusy(false);
+                    }
+                  }}
+                  className="h-[32px] px-[12px] rounded-[6px] text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                  style={{
+                    backgroundColor: "var(--surface-subtle)",
+                    color: "var(--text-primary)",
+                  }}
+                >
+                  Create account
+                </button>
+              </div>
+            </div>
+          )}
+
+          {dbMessage && (
+            <p className="text-[11px]" style={{ color: "var(--text-success)" }}>
+              {dbMessage}
+            </p>
+          )}
+        </div>
       </div>
     </div>
   );
