@@ -1,4 +1,5 @@
 import rawIntelDb from "@/data/company_intelligence.json";
+import { MAX_CV_BYTES, MAX_CV_CHARS, MAX_PDF_PAGES } from "@/lib/security";
 import type { CandidateProfile, ProjectHighlight } from "@/types/rehearse";
 
 const KNOWN_TECH_SKILLS = [
@@ -36,12 +37,52 @@ export interface BrowserFileExtraction {
   imageMimeType?: string;
 }
 
+const ALLOWED_EXTENSIONS = [".pdf", ".docx", ".txt", ".md", ".png", ".jpg", ".jpeg", ".webp"];
+
+function startsWithBytes(bytes: Uint8Array, prefix: number[]): boolean {
+  if (bytes.length < prefix.length) return false;
+  return prefix.every((b, idx) => bytes[idx] === b);
+}
+
+function containsPdfMagic(bytes: Uint8Array): boolean {
+  const limit = Math.min(bytes.length, 1024);
+  for (let i = 0; i <= limit - 5; i++) {
+    if (
+      bytes[i] === 0x25 &&
+      bytes[i + 1] === 0x50 &&
+      bytes[i + 2] === 0x44 &&
+      bytes[i + 3] === 0x46 &&
+      bytes[i + 4] === 0x2d
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export async function extractTextFromBrowserFile(
   file: File
 ): Promise<BrowserFileExtraction> {
+  if (file.size === 0) {
+    throw new Error("The selected CV file is empty.");
+  }
+  if (file.size > MAX_CV_BYTES) {
+    throw new Error("CV file exceeds the 10 MB upload limit.");
+  }
+
   const lowerName = file.name.toLowerCase();
+  const hasAllowedExt = ALLOWED_EXTENSIONS.some((ext) => lowerName.endsWith(ext));
+  if (!hasAllowedExt) {
+    throw new Error("Unsupported file format. Upload a PDF, DOCX, TXT, MD, or PNG/JPG/WEBP CV.");
+  }
 
   if (lowerName.endsWith(".pdf") || file.type === "application/pdf") {
+    const buf = await file.arrayBuffer();
+    const headerBytes = new Uint8Array(buf);
+    if (!containsPdfMagic(headerBytes)) {
+      throw new Error("Invalid PDF file signature. Please upload a valid PDF document.");
+    }
+
     const pdfjs = await import("pdfjs-dist");
     const prefix =
       typeof window !== "undefined" &&
@@ -50,12 +91,12 @@ export async function extractTextFromBrowserFile(
         : "";
     pdfjs.GlobalWorkerOptions.workerSrc = `${prefix}/pdf.worker.min.mjs`;
 
-    const buf = await file.arrayBuffer();
-    const loadingTask = pdfjs.getDocument({ data: new Uint8Array(buf) });
+    const loadingTask = pdfjs.getDocument({ data: headerBytes });
     const pdf = await loadingTask.promise;
     const pageTexts: string[] = [];
+    const pageLimit = Math.min(pdf.numPages, MAX_PDF_PAGES);
 
-    for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+    for (let pageNum = 1; pageNum <= pageLimit; pageNum++) {
       const page = await pdf.getPage(pageNum);
       const content = await page.getTextContent();
       let currentLine = "";
@@ -88,7 +129,7 @@ export async function extractTextFromBrowserFile(
     }
 
     return {
-      rawText: cleanDashes(pageTexts.join("\n\n")),
+      rawText: cleanDashes(pageTexts.join("\n\n")).slice(0, MAX_CV_CHARS),
       fileType: "PDF",
       pageCount: Math.max(1, pdf.numPages),
     };
@@ -99,10 +140,14 @@ export async function extractTextFromBrowserFile(
     file.type ===
       "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
   ) {
-    const mammoth = await import("mammoth");
     const buf = await file.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    if (!startsWithBytes(bytes, [0x50, 0x4b, 0x03, 0x04])) {
+      throw new Error("Invalid DOCX file signature. Please upload a valid .docx file.");
+    }
+    const mammoth = await import("mammoth");
     const result = await mammoth.extractRawText({ arrayBuffer: buf });
-    const rawText = cleanDashes(result.value || "");
+    const rawText = cleanDashes(result.value || "").slice(0, MAX_CV_CHARS);
     const pageCount = Math.max(1, Math.floor(rawText.length / 2600) + 1);
     return { rawText, fileType: "DOCX", pageCount };
   }
@@ -110,6 +155,18 @@ export async function extractTextFromBrowserFile(
   if (lowerName.match(/\.(png|jpg|jpeg|webp)$/) || file.type.startsWith("image/")) {
     const buf = await file.arrayBuffer();
     const bytes = new Uint8Array(buf);
+    const isPng = startsWithBytes(bytes, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const isJpeg = startsWithBytes(bytes, [0xff, 0xd8, 0xff]);
+    const isWebp =
+      bytes.length >= 12 &&
+      startsWithBytes(bytes, [0x52, 0x49, 0x46, 0x46]) &&
+      bytes[8] === 0x57 &&
+      bytes[9] === 0x45 &&
+      bytes[10] === 0x42 &&
+      bytes[11] === 0x50;
+    if (!isPng && !isJpeg && !isWebp) {
+      throw new Error("Invalid image signature. Upload a PNG, JPEG, or WEBP CV image.");
+    }
     let binary = "";
     for (let i = 0; i < bytes.length; i += 8192) {
       binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
@@ -119,16 +176,21 @@ export async function extractTextFromBrowserFile(
       fileType: "IMG",
       pageCount: 1,
       imageBase64: btoa(binary),
-      imageMimeType: file.type || "image/png",
+      imageMimeType: isPng ? "image/png" : isWebp ? "image/webp" : "image/jpeg",
     };
   }
 
-  const txt = await file.text();
-  const rawText = cleanDashes(txt);
+  const buf = await file.arrayBuffer();
+  const bytes = new Uint8Array(buf);
+  if (bytes.includes(0)) {
+    throw new Error("Binary content is not allowed inside text CV uploads.");
+  }
+  const txt = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+  const rawText = cleanDashes(txt).slice(0, MAX_CV_CHARS);
   const ext = (file.name.split(".").pop() || "TXT").toUpperCase().slice(0, 4);
   return {
     rawText,
-    fileType: ext,
+    fileType: ext === "MD" ? "MD" : "TXT",
     pageCount: Math.max(1, Math.floor(rawText.length / 2600) + 1),
   };
 }

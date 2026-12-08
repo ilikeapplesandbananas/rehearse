@@ -189,7 +189,14 @@ async def _transcribe_gemini_audio(
                 "generationConfig": {"temperature": 0.0},
             }
             async with httpx.AsyncClient(timeout=30.0) as client:
-                r = await client.post(url, params={"key": settings.gemini_api_key}, json=payload)
+                r = await client.post(
+                    url,
+                    headers={
+                        "x-goog-api-key": settings.gemini_api_key,
+                        "Content-Type": "application/json",
+                    },
+                    json=payload,
+                )
                 if r.status_code >= 400:
                     continue
                 data = r.json()

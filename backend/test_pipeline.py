@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 from fastapi.testclient import TestClient
 
 from main import app
 from models.schemas import WordTimestamp
 from services.delivery_metrics import analyze_delivery_signals
-from services.cv_parser import extract_profile_heuristic, render_pdf_pages_to_png_base64
+from services.cv_parser import extract_profile_heuristic
+from services.security import sanitize_external_url, sanitize_filename
 from data.cv_presets import CV_PRESETS
 
 
@@ -47,10 +47,9 @@ def test_delivery_metrics_accuracy() -> None:
     print("✓ Delivery telemetry test passed")
 
 
-def test_ats_cv_parser_across_real_cvs() -> None:
-    # Verify Stripe Data Analyst CV extraction & target opportunity auto-detection
+def test_ats_cv_parser_across_fixtures() -> None:
     p_stripe = extract_profile_heuristic(CV_PRESETS["stripe_data_analyst"]["raw_text"])
-    assert p_stripe.candidate_name == "Mbesa Lephoto"
+    assert p_stripe.candidate_name == "Alex Mokoena", p_stripe.candidate_name
     assert "82.4%" in p_stripe.years_experience
     assert "14 distinctions" in p_stripe.years_experience
     assert p_stripe.extraction_method == "Text extracted", p_stripe.extraction_method
@@ -59,20 +58,16 @@ def test_ats_cv_parser_across_real_cvs() -> None:
     assert p_stripe.seniority_track == "intern_grad", p_stripe.seniority_track
     proj_names = [p.name for p in p_stripe.projects]
     assert any("Enterprise Metrics Semantic Layer" in n for n in proj_names), proj_names
-    assert any("VoiceGuard" in n for n in proj_names), proj_names
-    assert any("VeriFace AI" in n for n in proj_names), proj_names
-    assert any("Lightning Webstore" in n for n in proj_names), proj_names
-    assert any("Lowkey AI" in n for n in proj_names), proj_names
+    assert any("StreamRisk" in n for n in proj_names), proj_names
+    assert any("LedgerCheckout" in n for n in proj_names), proj_names
 
-    # Verify Amazon SA SDE CV extraction (with inline headers & opportunity detection)
     p_amz = extract_profile_heuristic(CV_PRESETS["amazon_sde_sa"]["raw_text"])
-    assert p_amz.candidate_name == "Thuto Lephoto"
+    assert p_amz.candidate_name == "Priya Naidoo", p_amz.candidate_name
     assert p_amz.detected_target_company == "Amazon", p_amz.detected_target_company
     assert "Software Development Engineer" in p_amz.detected_target_role, p_amz.detected_target_role
-    assert len(p_amz.projects) >= 4
+    assert len(p_amz.projects) >= 3
     assert len(p_amz.work_experience) >= 3
 
-    # Verify opportunity auto-detection on other South African/global reference CVs
     expected_cv_targets = {
         "bbd_grad_swe": ("BBD", "Graduate Software Engineer"),
         "boxfusion_grad_swe": ("Boxfusion", "Graduate Software Engineer"),
@@ -90,7 +85,6 @@ def test_ats_cv_parser_across_real_cvs() -> None:
         assert len(prof.projects) >= 2, f"{pid} extracted {len(prof.projects)} projects"
         assert len(prof.primary_skills) >= 4, f"{pid} extracted {prof.primary_skills}"
 
-    # Verify universal CV parser when NO company is specified (Vac Work Cybersecurity CV)
     generic_cv = """Sipho Ndlovu
 sipho@example.co.za | Pretoria, Gauteng
 
@@ -110,14 +104,89 @@ Packet & Auth Anomaly Monitor | Python, Linux
     assert p_gen.seniority_track == "vac_work", p_gen.seniority_track
     assert "Cybersecurity" in p_gen.detected_target_role or "Vacation Work" in p_gen.detected_target_role, p_gen.detected_target_role
     assert p_gen.extraction_method == "Text extracted"
+    print("✓ Universal ATS CV parser & target auto-detection tests passed")
 
-    # Verify PDF page rendering for Computer Vision
-    sample_pdf = Path(r"C:\Users\tleph\.gemini\antigravity\scratch\Mbesa_Lephoto_BMW_YES4Youth_CV.pdf")
-    if sample_pdf.exists():
-        imgs = render_pdf_pages_to_png_base64(sample_pdf.read_bytes(), max_pages=2)
-        assert len(imgs) >= 1 and len(imgs[0]) > 5000
 
-    print("✓ Universal ATS + Computer Vision CV parser & target auto-detection tests passed")
+def test_security_controls() -> None:
+    # 1. URL and filename sanitization helpers
+    js_sanitized = sanitize_external_url("javascript:alert(1)", "sql concurrency")
+    assert js_sanitized.startswith("https://www.google.com/search?q="), js_sanitized
+    assert sanitize_external_url("https://docs.python.org/3/", "python") == "https://docs.python.org/3/"
+    assert sanitize_filename("../../etc/passwd.txt") == "passwd.txt"
+    assert sanitize_filename("bad\r\nname<script>.pdf").endswith(".pdf")
+
+    with TestClient(app) as client:
+        # 2. Security headers on API responses
+        h_resp = client.get("/api/health")
+        assert h_resp.status_code == 200
+        assert h_resp.headers.get("x-content-type-options") == "nosniff"
+        assert h_resp.headers.get("x-frame-options") == "DENY"
+        assert h_resp.headers.get("referrer-policy") == "strict-origin-when-cross-origin"
+        assert "default-src 'none'" in (h_resp.headers.get("content-security-policy") or "")
+
+        # 3. Legacy personal preset endpoints are removed
+        assert client.get("/api/cv/presets").status_code in {404, 405}
+        assert client.post("/api/cv/sample").status_code in {404, 405}
+
+        # 4. SQL injection payloads are safely treated as data and never alter tables
+        sqli_cv = """Taylor Nkosi
+taylor@example.com | Johannesburg, South Africa
+
+PROFESSIONAL SUMMARY
+'; DROP TABLE cv_documents; -- ' OR 1=1 -- Backend Software Engineering candidate experienced in Python and SQL.
+
+SKILLS
+Python, SQL, FastAPI, PostgreSQL
+"""
+        sqli_resp = client.post("/api/cv/text", json={"raw_text": sqli_cv})
+        assert sqli_resp.status_code == 200, sqli_resp.text
+        sqli_doc = sqli_resp.json()
+        assert client.get("/api/overview").status_code == 200
+        assert client.delete(f"/api/cv/{sqli_doc['id']}").status_code == 200
+        assert client.get("/api/sessions/' OR 1=1 --").status_code == 400
+
+        # 5. Malicious file uploads rejected cleanly
+        fake_pdf = client.post(
+            "/api/cv/upload",
+            files={"file": ("evil.pdf", b"<html><script>alert(1)</script></html>", "application/pdf")},
+        )
+        assert fake_pdf.status_code == 400, fake_pdf.text
+
+        bad_ext = client.post(
+            "/api/cv/upload",
+            files={"file": ("payload.svg", b"<svg onload=alert(1)></svg>", "image/svg+xml")},
+        )
+        assert bad_ext.status_code == 400, bad_ext.text
+
+        oversized = client.post(
+            "/api/cv/upload",
+            files={"file": ("huge.txt", b"A" * (10 * 1024 * 1024 + 512), "text/plain")},
+        )
+        assert oversized.status_code == 413, oversized.text
+
+        traversal_txt = client.post(
+            "/api/cv/upload",
+            files={
+                "file": (
+                    "../../etc/passwd.txt",
+                    b"Samira Govender\nsamira@example.com\nSKILLS\nPython, SQL, Docker, FastAPI\n",
+                    "text/plain",
+                )
+            },
+        )
+        assert traversal_txt.status_code == 200, traversal_txt.text
+        trav_doc = traversal_txt.json()
+        assert trav_doc["filename"] == "passwd.txt", trav_doc["filename"]
+        client.delete(f"/api/cv/{trav_doc['id']}")
+
+        # 6. .env newline injection blocked before touching backend/.env
+        env_inject = client.post(
+            "/api/settings/keys",
+            json={"GEMINI_MODEL": "gemini-3.1-flash-lite\nEVIL_VAR=1"},
+        )
+        assert env_inject.status_code == 400, env_inject.text
+
+    print("✓ Security controls (SQLi, upload magic bytes, path traversal, URL sanitization, .env injection, headers) passed")
 
 
 def test_south_african_and_global_research_and_live_gemini() -> None:
@@ -126,7 +195,6 @@ def test_south_african_and_global_research_and_live_gemini() -> None:
         assert h["llm"]["provider"] == "gemini", f"Expected gemini provider, got {h}"
         assert h["stt"]["provider"] == "gemini_audio", f"Expected gemini_audio STT, got {h}"
 
-        # Check expanded South African + global company research mappings
         expectations = [
             ("Gendac", "Vacation Work (Vac Work) Student", "sa_software_grad_consultancy", "vac_work"),
             ("iStore", "Backend Engineer", "sa_enterprise_retail_bank_fintech", "junior"),
@@ -168,12 +236,14 @@ def test_south_african_and_global_research_and_live_gemini() -> None:
             assert "\u2014" not in serialized, f"Em dash found in research for {company}"
             assert "\u2013" not in serialized, f"En dash found in research for {company}"
 
-        # Test live Gemini session creation & company-calibrated answer evaluation (Electrum Vac Work)
         electrum_research = client.post(
             "/api/research/company",
             json={"company_name": "Electrum", "target_role": "Vacation Work (Vac Work) Student"},
         ).json()
-        cv_doc = client.post("/api/cv/preset/bbd_grad_swe").json()
+        cv_doc = client.post(
+            "/api/cv/text",
+            json={"raw_text": CV_PRESETS["bbd_grad_swe"]["raw_text"]},
+        ).json()
         assert cv_doc["candidate_profile"]["extraction_method"] == "Text extracted"
         sess_resp = client.post(
             "/api/sessions",
@@ -218,12 +288,13 @@ def test_south_african_and_global_research_and_live_gemini() -> None:
             attempt["evaluation"]["scores"]["overall"],
         )
 
-        # Clean up test session
         client.delete(f"/api/sessions/{session['id']}")
+        client.delete(f"/api/cv/{cv_doc['id']}")
 
 
 if __name__ == "__main__":
     test_delivery_metrics_accuracy()
-    test_ats_cv_parser_across_real_cvs()
+    test_ats_cv_parser_across_fixtures()
+    test_security_controls()
     test_south_african_and_global_research_and_live_gemini()
-    print("ALL UPGRADE TESTS PASSED!")
+    print("ALL SECURITY & UPGRADE TESTS PASSED!")

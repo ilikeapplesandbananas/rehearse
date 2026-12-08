@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import { sanitizeExternalUrl } from "@/lib/security";
 import type { StudyPlanRecord } from "@/types/rehearse";
 
 interface StudyPlanViewProps {
@@ -105,12 +106,10 @@ export default function StudyPlanView({
                 </div>
 
                 <a
-                  href={
-                    item.resource_url ||
-                    `https://www.google.com/search?q=${encodeURIComponent(
-                      item.search_query_or_resource || item.topic
-                    )}`
-                  }
+                  href={sanitizeExternalUrl(
+                    item.resource_url,
+                    item.search_query_or_resource || item.topic
+                  )}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="text-[15px] font-semibold inline-flex items-center gap-[8px] hover:underline"
@@ -139,12 +138,10 @@ export default function StudyPlanView({
                   Query: {item.search_query_or_resource}
                 </span>
                 <a
-                  href={
-                    item.resource_url ||
-                    `https://www.google.com/search?q=${encodeURIComponent(
-                      item.search_query_or_resource || item.topic
-                    )}`
-                  }
+                  href={sanitizeExternalUrl(
+                    item.resource_url,
+                    item.search_query_or_resource || item.topic
+                  )}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="text-[11px] font-semibold hover:underline"

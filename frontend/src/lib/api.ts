@@ -11,6 +11,7 @@ import type {
   StudyPlanRecord,
 } from "@/types/rehearse";
 import {
+  staticClearSessionKeys,
   staticClearWorkspace,
   staticCreateSession,
   staticDeleteCV,
@@ -163,6 +164,10 @@ export async function deleteCV(docId: string): Promise<void> {
 
 export async function clearLocalWorkspace(): Promise<void> {
   await staticClearWorkspace();
+}
+
+export function clearSessionKeys(): EngineSettingsStatus {
+  return staticClearSessionKeys();
 }
 
 export async function fetchArchetypes(): Promise<{

@@ -114,3 +114,12 @@ When visiting the deployed website ([https://ilikeapplesandbananas.github.io/reh
 - **Optional Supabase Cloud Database & Auth (`frontend/src/lib/supabase-client.ts`)**: Visitors or self-hosters can connect a Supabase project (`supabase/001_initial_schema.sql` with PostgreSQL Row-Level Security) in **Help & resources** to sign in and sync their CVs, sessions, and study plans across devices.
 - **Optional Browser-to-Gemini Key**: Users can enter their own `GEMINI_API_KEY` inside **Help & resources** to enable live Gemini question generation, evaluation, and image CV reading directly from the static website.
 
+---
+
+## Security Architecture
+
+- **SQL Injection Prevention**: Every SQLite query uses parameterized placeholders (`?`) and identifier validation (`[A-Za-z0-9_-]{1,80}`); cloud PostgreSQL persistence enforces strict `check` constraints and Row-Level Security (`auth.uid() = user_id`) across all user tables and private storage buckets (`supabase/001_initial_schema.sql`).
+- **Secure File Ingestion**: Backend (`backend/services/security.py`) and browser (`frontend/src/lib/client-cv-parser.ts`) enforce strict extension allowlists, binary magic-byte inspection (`%PDF-`, DOCX ZIP signatures, PNG/JPEG/WEBP headers), DOCX zip-bomb entry/uncompressed-size bounds, PDF page caps, filename sanitization, and 10 MB CV / 15 MB audio streaming limits.
+- **API Key Isolation**: Server secrets remain inside ignored `.env` files (`REHEARSE_ENV=production` disables OpenAPI docs and locks down `/api/settings/keys` unless a matching `X-Admin-Token` is presented). All Gemini REST calls pass API keys via `x-goog-api-key` headers rather than URL query parameters, browser BYOK keys stay in tab `sessionStorage` only, and privileged Supabase `service_role` keys are blocked in the browser UI.
+- **XSS, CSP & Abuse Controls**: Strict `Content-Security-Policy` (`object-src 'none'`, `worker-src 'self' blob:`), external URL `http`/`https` scheme sanitization on study links, security response headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`), sliding-window per-IP rate limiting, and `<untrusted_*>` prompt isolation tags against prompt injection.
+

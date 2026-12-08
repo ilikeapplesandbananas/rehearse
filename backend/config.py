@@ -39,6 +39,32 @@ class Settings:
         db_path = os.getenv("DATABASE_PATH", str(BASE_DIR / "rehearse.db")).strip()
         self.database_path: Path = Path(db_path) if os.path.isabs(db_path) else (BASE_DIR / db_path)
         self.frontend_url: str = os.getenv("FRONTEND_URL", "http://localhost:3000").strip()
+        self.rehearse_env: str = os.getenv("REHEARSE_ENV", "development").strip().lower()
+        self.admin_api_token: str = os.getenv("ADMIN_API_TOKEN", "").strip()
+        default_updates = "false" if self.rehearse_env == "production" else "true"
+        self.allow_runtime_key_updates: bool = (
+            os.getenv("ALLOW_RUNTIME_KEY_UPDATES", default_updates).strip().lower() == "true"
+        )
+
+        raw_origins = os.getenv("ALLOWED_ORIGINS", "")
+        origin_candidates = (
+            [o.strip() for o in raw_origins.split(",") if o.strip()]
+            if raw_origins.strip()
+            else [
+                self.frontend_url,
+                "http://localhost:3000",
+                "http://127.0.0.1:3000",
+                "https://ilikeapplesandbananas.github.io",
+            ]
+        )
+        deduped_origins: list[str] = []
+        for origin in origin_candidates:
+            if origin == "*":
+                continue
+            cleaned_origin = origin.rstrip("/")
+            if cleaned_origin and cleaned_origin not in deduped_origins:
+                deduped_origins.append(cleaned_origin)
+        self.allowed_origins: list[str] = deduped_origins or ["http://localhost:3000"]
 
     def active_llm_info(self) -> tuple[str, str]:
         if self.llm_provider == "gemini" and self.gemini_api_key:
@@ -95,6 +121,8 @@ class Settings:
         for k, v in updates.items():
             if k in allowed and v is not None:
                 val = v.strip()
+                if "\n" in val or "\r" in val or "\x00" in val or len(val) > 512:
+                    raise ValueError(f"Invalid characters or length for setting {k}.")
                 existing[k] = val
                 os.environ[k] = val
 

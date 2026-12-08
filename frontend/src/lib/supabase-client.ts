@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient, type User } from "@supabase/supabase-js";
+import { validateSupabaseConfig } from "@/lib/security";
 import { dbGetSetting, dbSetSetting } from "@/lib/user-db";
 import type {
   CVDocument,
@@ -16,13 +17,24 @@ async function resolveCreds(): Promise<{ url: string; anonKey: string }> {
   const envUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() || "";
   const envKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() || "";
   if (envUrl && envKey) {
-    return { url: envUrl, anonKey: envKey };
+    try {
+      return validateSupabaseConfig(envUrl, envKey);
+    } catch {
+      return { url: "", anonKey: "" };
+    }
   }
   const [savedUrl, savedKey] = await Promise.all([
     dbGetSetting(KEY_URL),
     dbGetSetting(KEY_ANON),
   ]);
-  return { url: savedUrl.trim(), anonKey: savedKey.trim() };
+  if (!savedUrl.trim() || !savedKey.trim()) {
+    return { url: "", anonKey: "" };
+  }
+  try {
+    return validateSupabaseConfig(savedUrl, savedKey);
+  } catch {
+    return { url: "", anonKey: "" };
+  }
 }
 
 export async function getSupabaseClient(): Promise<SupabaseClient | null> {
@@ -37,9 +49,10 @@ export async function getSupabaseClient(): Promise<SupabaseClient | null> {
 }
 
 export async function saveSupabaseCreds(url: string, anonKey: string): Promise<void> {
+  const validated = validateSupabaseConfig(url, anonKey);
   await Promise.all([
-    dbSetSetting(KEY_URL, url.trim()),
-    dbSetSetting(KEY_ANON, anonKey.trim()),
+    dbSetSetting(KEY_URL, validated.url),
+    dbSetSetting(KEY_ANON, validated.anonKey),
   ]);
   cachedClient = null;
   cachedCredKey = "";

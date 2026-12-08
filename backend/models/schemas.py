@@ -204,13 +204,19 @@ class InterviewSessionResponse(BaseModel):
 
 
 class CreateSessionRequest(BaseModel):
-    cv_document_id: str | None = None
-    cv_raw_text: str | None = None
+    cv_document_id: str | None = Field(default=None, max_length=80)
+    cv_raw_text: str | None = Field(default=None, max_length=60000)
     candidate_profile: CandidateProfile | None = None
-    company_name: str = Field(min_length=1)
-    target_role: str = Field(min_length=1)
-    job_description: str = Field(min_length=10)
-    round_focus: str = "full_loop"
+    company_name: str = Field(min_length=1, max_length=120)
+    target_role: str = Field(min_length=1, max_length=120)
+    job_description: str = Field(min_length=10, max_length=15000)
+    round_focus: Literal[
+        "full_loop",
+        "system_design",
+        "project_deep_dive",
+        "technical_depth",
+        "behavioral",
+    ] = "full_loop"
     question_count: int = Field(default=6, ge=5, le=8)
 
 
@@ -229,18 +235,18 @@ class StudyPlanRecord(BaseModel):
 
 
 class RuntimeSettingsUpdate(BaseModel):
-    GEMINI_API_KEY: str | None = None
-    GEMINI_MODEL: str | None = None
-    ANTHROPIC_API_KEY: str | None = None
-    ANTHROPIC_MODEL: str | None = None
-    OPENAI_API_KEY: str | None = None
-    OPENAI_MODEL: str | None = None
-    LLM_PROVIDER: str | None = None
-    DEEPGRAM_API_KEY: str | None = None
-    DEEPGRAM_MODEL: str | None = None
-    GROQ_API_KEY: str | None = None
-    ELEVENLABS_API_KEY: str | None = None
-    TAVILY_API_KEY: str | None = None
+    GEMINI_API_KEY: str | None = Field(default=None, max_length=512)
+    GEMINI_MODEL: str | None = Field(default=None, max_length=128)
+    ANTHROPIC_API_KEY: str | None = Field(default=None, max_length=512)
+    ANTHROPIC_MODEL: str | None = Field(default=None, max_length=128)
+    OPENAI_API_KEY: str | None = Field(default=None, max_length=512)
+    OPENAI_MODEL: str | None = Field(default=None, max_length=128)
+    LLM_PROVIDER: str | None = Field(default=None, max_length=64)
+    DEEPGRAM_API_KEY: str | None = Field(default=None, max_length=512)
+    DEEPGRAM_MODEL: str | None = Field(default=None, max_length=64)
+    GROQ_API_KEY: str | None = Field(default=None, max_length=512)
+    ELEVENLABS_API_KEY: str | None = Field(default=None, max_length=512)
+    TAVILY_API_KEY: str | None = Field(default=None, max_length=512)
 
 
 class OverviewStatsResponse(BaseModel):

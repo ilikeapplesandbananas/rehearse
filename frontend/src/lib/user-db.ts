@@ -231,6 +231,26 @@ export async function dbSetSetting(key: string, value: string): Promise<void> {
   });
 }
 
+export async function dbDeleteSetting(key: string): Promise<void> {
+  const db = await openDatabase();
+  if (!db) {
+    const map = lsGet<Record<string, string>>(STORE_SETTINGS, {});
+    delete map[key];
+    lsSet(STORE_SETTINGS, map);
+    return;
+  }
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(STORE_SETTINGS, "readwrite");
+      tx.objectStore(STORE_SETTINGS).delete(key);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
 export async function dbClearAllWorkspace(): Promise<void> {
   const db = await openDatabase();
   if (db) {
@@ -249,6 +269,7 @@ export async function dbClearAllWorkspace(): Promise<void> {
           })
       )
     );
+    await dbDeleteSetting("gemini_api_key");
   }
   if (typeof window !== "undefined") {
     try {

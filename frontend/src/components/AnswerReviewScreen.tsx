@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import { sanitizeExternalUrl } from "@/lib/security";
 import type { InterviewSession, SessionQuestion } from "@/types/rehearse";
 
 interface AnswerReviewScreenProps {
@@ -451,12 +452,10 @@ export default function AnswerReviewScreen({
                     </span>
                     <div className="min-w-0">
                       <a
-                        href={
-                          item.resource_url ||
-                          `https://www.google.com/search?q=${encodeURIComponent(
-                            item.search_query_or_resource || item.topic
-                          )}`
-                        }
+                        href={sanitizeExternalUrl(
+                          item.resource_url,
+                          item.search_query_or_resource || item.topic
+                        )}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="text-[13px] font-semibold inline-flex items-center gap-[8px] hover:underline"

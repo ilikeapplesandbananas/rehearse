@@ -3,12 +3,12 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from fastapi import FastAPI, File, Form, HTTPException, Response, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
 
 from config import settings
-from data.cv_presets import CV_PRESETS
 from models.schemas import (
     CVDocumentResponse,
     CandidateProfile,
@@ -53,24 +53,80 @@ from services.llm_engine import (
     evaluate_interview_answer,
     generate_tailored_interview,
 )
+from services.security import (
+    MAX_AUDIO_BYTES,
+    MAX_CV_BYTES,
+    InMemoryRateLimiter,
+    sanitize_filename,
+    validate_and_read_upload,
+    validate_audio_file,
+    validate_cv_file,
+    validate_id_param,
+    verify_admin_access,
+)
 from services.transcriber import synthesize_speech_bytes, transcribe_audio_bytes
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("rehearse")
 
+_is_prod = settings.rehearse_env == "production"
 app = FastAPI(
     title="Rehearse API",
     description="AI Mock Interview Coach: Company Research, Verbatim STT, Delivery Telemetry & Rubric Grading",
-    version="1.1.0",
+    version="1.2.0",
+    docs_url=None if _is_prod else "/docs",
+    redoc_url=None if _is_prod else "/redoc",
+    openapi_url=None if _is_prod else "/openapi.json",
 )
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[settings.frontend_url, "http://localhost:3000", "http://127.0.0.1:3000"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=settings.allowed_origins,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization", "X-Admin-Token"],
 )
+
+_rate_limiter = InMemoryRateLimiter()
+
+
+@app.middleware("http")
+async def security_and_rate_limit_middleware(request: Request, call_next: Any) -> Response:
+    path = request.url.path
+    if request.method != "OPTIONS" and path.startswith("/api/"):
+        client_ip = request.client.host if request.client else "unknown"
+        if path.startswith("/api/settings/keys"):
+            allowed, retry_after = _rate_limiter.is_allowed("settings_keys", client_ip, 10, 60.0)
+        elif path in {"/api/cv/upload", "/api/cv/text", "/api/sessions", "/api/transcribe", "/api/tts"} or path.endswith("/evaluate"):
+            allowed, retry_after = _rate_limiter.is_allowed("heavy_api", client_ip, 20, 60.0)
+        else:
+            allowed, retry_after = _rate_limiter.is_allowed("general_api", client_ip, 120, 60.0)
+
+        if not allowed:
+            return JSONResponse(
+                status_code=429,
+                content={"detail": "Too many requests. Please wait a moment and try again."},
+                headers={"Retry-After": str(retry_after)},
+            )
+
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = "camera=(), geolocation=(), payment=(), usb=()"
+    response.headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'"
+    if path.startswith("/api/settings"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    logger.exception("Unhandled error on %s %s", request.method, request.url.path)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Internal server error."},
+    )
 
 
 @app.on_event("startup")
@@ -124,9 +180,13 @@ def get_settings_status() -> dict[str, Any]:
 
 
 @app.post("/api/settings/keys")
-def update_settings_keys(payload: RuntimeSettingsUpdate) -> dict[str, Any]:
+def update_settings_keys(payload: RuntimeSettingsUpdate, request: Request) -> dict[str, Any]:
+    verify_admin_access(request, settings)
     updates = {k: v for k, v in payload.model_dump().items() if v is not None and v != ""}
-    settings.update_runtime_keys(updates)
+    try:
+        settings.update_runtime_keys(updates)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return get_settings_status()
 
 
@@ -135,12 +195,11 @@ def update_settings_keys(payload: RuntimeSettingsUpdate) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 @app.post("/api/cv/upload", response_model=CVDocumentResponse)
 async def upload_cv(file: UploadFile = File(...)) -> CVDocumentResponse:
-    content = await file.read()
-    if len(content) > 10 * 1024 * 1024:
-        raise HTTPException(status_code=400, detail="CV file exceeds the 10 MB limit.")
+    safe_filename = sanitize_filename(file.filename or "Resume.pdf")
+    content = await validate_and_read_upload(file, MAX_CV_BYTES, "CV file")
+    validate_cv_file(safe_filename, content)
 
-    filename = file.filename or "Resume.pdf"
-    raw_text, file_type, page_count, page_images = extract_text_and_images_from_upload(filename, content)
+    raw_text, file_type, page_count, page_images = extract_text_and_images_from_upload(safe_filename, content)
     if len(raw_text.strip()) < 20 and not page_images:
         raise HTTPException(
             status_code=422,
@@ -150,59 +209,18 @@ async def upload_cv(file: UploadFile = File(...)) -> CVDocumentResponse:
     heuristic = extract_profile_heuristic(raw_text)
     profile = await extract_profile_with_computer_vision(raw_text, page_images, heuristic)
     saved = save_cv_document(
-        filename=filename,
+        filename=safe_filename,
         file_type=file_type,
         file_size_bytes=len(content),
         page_count=page_count,
-        raw_text=raw_text,
+        raw_text=raw_text[:60000],
         candidate_profile=profile.model_dump(),
     )
     return CVDocumentResponse(**saved)
 
 
-@app.get("/api/cv/presets")
-def list_cv_presets() -> dict[str, Any]:
-    return {
-        "presets": [
-            {
-                "id": p["id"],
-                "label": p["label"],
-                "filename": p["filename"],
-                "default_company": p["default_company"],
-                "default_role": p["default_role"],
-                "default_jd": p["default_jd"],
-            }
-            for p in CV_PRESETS.values()
-        ]
-    }
-
-
-@app.post("/api/cv/preset/{preset_id}", response_model=CVDocumentResponse)
-async def load_cv_preset(preset_id: str) -> CVDocumentResponse:
-    preset = CV_PRESETS.get(preset_id)
-    if not preset:
-        raise HTTPException(status_code=404, detail=f"CV preset '{preset_id}' not found.")
-    raw_text = preset["raw_text"]
-    heuristic = extract_profile_heuristic(raw_text)
-    heuristic.extraction_method = "Text extracted"
-    saved = save_cv_document(
-        filename=preset["filename"],
-        file_type="PDF",
-        file_size_bytes=len(raw_text.encode("utf-8")) * 24,
-        page_count=3 if len(raw_text) > 3600 else 2,
-        raw_text=raw_text,
-        candidate_profile=heuristic.model_dump(),
-    )
-    return CVDocumentResponse(**saved)
-
-
-@app.post("/api/cv/sample", response_model=CVDocumentResponse)
-async def load_sample_cv() -> CVDocumentResponse:
-    return await load_cv_preset("stripe_data_analyst")
-
-
 class PastedCVRequest(BaseModel):
-    raw_text: str = ""
+    raw_text: str = Field(default="", max_length=60000)
 
 
 @app.post("/api/cv/text", response_model=CVDocumentResponse)
@@ -236,6 +254,7 @@ def fetch_latest_cv() -> dict[str, Any] | None:
 
 @app.delete("/api/cv/{doc_id}")
 def remove_cv(doc_id: str) -> dict[str, bool]:
+    validate_id_param(doc_id, "CV document")
     return {"deleted": delete_cv_document(doc_id)}
 
 
@@ -248,10 +267,10 @@ def get_archetypes() -> dict[str, Any]:
 
 
 class CompanyResearchRequest(BaseModel):
-    company_name: str
-    target_role: str = "Backend Engineer"
-    job_description: str = ""
-    experience_level: str = ""
+    company_name: str = Field(min_length=1, max_length=120)
+    target_role: str = Field(default="Backend Engineer", max_length=120)
+    job_description: str = Field(default="", max_length=15000)
+    experience_level: str = Field(default="", max_length=80)
     force_live: bool = False
 
 
@@ -275,6 +294,7 @@ async def create_interview_session(req: CreateSessionRequest) -> InterviewSessio
     candidate_profile = req.candidate_profile
 
     if req.cv_document_id:
+        validate_id_param(req.cv_document_id, "CV document")
         doc = get_cv_document(req.cv_document_id)
         if doc:
             cv_raw_text = doc["raw_text"]
@@ -332,6 +352,7 @@ def list_sessions() -> list[InterviewSessionResponse]:
 
 @app.get("/api/sessions/{session_id}", response_model=InterviewSessionResponse)
 def get_session(session_id: str) -> InterviewSessionResponse:
+    validate_id_param(session_id, "session")
     s = get_session_record(session_id)
     if not s:
         raise HTTPException(status_code=404, detail="Interview session not found.")
@@ -340,6 +361,7 @@ def get_session(session_id: str) -> InterviewSessionResponse:
 
 @app.delete("/api/sessions/{session_id}")
 def delete_session(session_id: str) -> dict[str, bool]:
+    validate_id_param(session_id, "session")
     return {"deleted": delete_session_record(session_id)}
 
 
@@ -352,15 +374,24 @@ async def transcribe_only(
     fallback_transcript: str = Form(default=""),
     duration_seconds: float = Form(default=0.0),
 ) -> dict[str, Any]:
-    audio_bytes = await audio.read() if audio else b""
+    audio_bytes = b""
+    content_type = "audio/webm"
+    safe_audio_name = "answer.webm"
+    if audio:
+        audio_bytes = await validate_and_read_upload(audio, MAX_AUDIO_BYTES, "Audio recording")
+        content_type = validate_audio_file(audio_bytes, audio.content_type)
+        safe_audio_name = sanitize_filename(audio.filename or "answer.webm")
+
+    clamped_transcript = fallback_transcript[:25000]
+    clamped_duration = max(0.0, min(3600.0, float(duration_seconds or 0.0)))
     stt = await transcribe_audio_bytes(
         audio_bytes=audio_bytes,
-        content_type=(audio.content_type if audio else "audio/webm") or "audio/webm",
-        filename=(audio.filename if audio else "answer.webm") or "answer.webm",
-        fallback_transcript=fallback_transcript,
-        duration_seconds=duration_seconds,
+        content_type=content_type,
+        filename=safe_audio_name,
+        fallback_transcript=clamped_transcript,
+        duration_seconds=clamped_duration,
     )
-    eff_duration = stt["duration_seconds"] if stt["duration_seconds"] > 0.5 else duration_seconds
+    eff_duration = stt["duration_seconds"] if stt["duration_seconds"] > 0.5 else clamped_duration
     metrics = analyze_delivery_signals(
         transcript_verbatim=stt["transcript_verbatim"],
         duration_seconds=eff_duration,
@@ -387,6 +418,8 @@ async def submit_and_evaluate_answer(
     fallback_transcript: str = Form(default=""),
     duration_seconds: float = Form(default=0.0),
 ) -> QuestionAttemptResponse:
+    validate_id_param(session_id, "session")
+    validate_id_param(question_id, "question")
     session = get_session_record(session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found.")
@@ -395,13 +428,22 @@ async def submit_and_evaluate_answer(
     if not question:
         raise HTTPException(status_code=404, detail="Question not found in session.")
 
-    audio_bytes = await audio.read() if audio else b""
+    audio_bytes = b""
+    content_type = "audio/webm"
+    safe_audio_name = "answer.webm"
+    if audio:
+        audio_bytes = await validate_and_read_upload(audio, MAX_AUDIO_BYTES, "Audio recording")
+        content_type = validate_audio_file(audio_bytes, audio.content_type)
+        safe_audio_name = sanitize_filename(audio.filename or "answer.webm")
+
+    clamped_transcript = fallback_transcript[:25000]
+    clamped_duration = max(0.0, min(3600.0, float(duration_seconds or 0.0)))
     stt = await transcribe_audio_bytes(
         audio_bytes=audio_bytes,
-        content_type=(audio.content_type if audio else "audio/webm") or "audio/webm",
-        filename=(audio.filename if audio else "answer.webm") or "answer.webm",
-        fallback_transcript=fallback_transcript,
-        duration_seconds=duration_seconds,
+        content_type=content_type,
+        filename=safe_audio_name,
+        fallback_transcript=clamped_transcript,
+        duration_seconds=clamped_duration,
     )
 
     verbatim = stt["transcript_verbatim"].strip()
@@ -411,7 +453,7 @@ async def submit_and_evaluate_answer(
             detail="No spoken words were detected. Check your microphone or speak a bit longer before finishing.",
         )
 
-    eff_duration = stt["duration_seconds"] if stt["duration_seconds"] > 0.5 else duration_seconds
+    eff_duration = stt["duration_seconds"] if stt["duration_seconds"] > 0.5 else clamped_duration
     timestamps: list[WordTimestamp] = stt["word_timestamps"]
     delivery_metrics = analyze_delivery_signals(
         transcript_verbatim=verbatim,
@@ -458,7 +500,7 @@ async def submit_and_evaluate_answer(
 
 
 class TTSRequest(BaseModel):
-    text: str
+    text: str = Field(min_length=1, max_length=1500)
 
 
 @app.post("/api/tts")
@@ -483,6 +525,7 @@ class StudyToggleRequest(BaseModel):
 
 @app.patch("/api/study-plan/{item_id}", response_model=StudyPlanRecord)
 def update_study_item(item_id: str, req: StudyToggleRequest) -> StudyPlanRecord:
+    validate_id_param(item_id, "study item")
     updated = toggle_study_item(item_id, req.completed)
     if not updated:
         raise HTTPException(status_code=404, detail="Study item not found.")

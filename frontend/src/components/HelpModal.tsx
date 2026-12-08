@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { clearLocalWorkspace, updateEngineKeys } from "@/lib/api";
+import { clearLocalWorkspace, clearSessionKeys, updateEngineKeys } from "@/lib/api";
 import {
   getSupabaseAuthStatus,
   saveSupabaseCreds,
@@ -208,7 +208,7 @@ export default function HelpModal({
             Connect a frontier LLM (<strong style={{ color: "var(--text-primary)" }}>Gemini 3.1 Flash Lite</strong>,{" "}
             <strong style={{ color: "var(--text-primary)" }}>Claude Sonnet 4</strong>, or{" "}
             <strong style={{ color: "var(--text-primary)" }}>OpenAI GPT-4o</strong>) and{" "}
-            <strong style={{ color: "var(--text-primary)" }}>Deepgram Nova</strong> for enhanced audio capture. On the hosted website, keys stay strictly in your browser; locally they save to <code className="text-[11px]">backend/.env</code>.
+            <strong style={{ color: "var(--text-primary)" }}>Deepgram Nova</strong> for enhanced audio capture. On the hosted website, any key you enter stays strictly in temporary browser tab session memory (cleared when the tab closes) and is never saved to GitHub or Supabase; locally keys save to <code className="text-[11px]">backend/.env</code>.
           </p>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-[12px]">
@@ -309,21 +309,40 @@ export default function HelpModal({
             </p>
           )}
 
-          <div className="flex items-center justify-between pt-[8px]">
+          <div className="flex items-center justify-between pt-[8px] gap-3">
             <p className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>
               All features work out of the box even before adding keys.
             </p>
-            <button
-              type="submit"
-              disabled={saving}
-              className="h-[38px] px-[20px] rounded-[8px] text-[12px] font-semibold cursor-pointer disabled:opacity-60"
-              style={{
-                backgroundColor: "var(--accent-lime)",
-                color: "var(--text-on-lime)",
-              }}
-            >
-              {saving ? "Saving..." : "Save & activate"}
-            </button>
+            <div className="flex items-center gap-[8px]">
+              {engineStatus?.llm.frontier_enabled && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const cleared = clearSessionKeys();
+                    onStatusUpdated(cleared);
+                    setMessage("Session API key cleared from browser tab memory.");
+                  }}
+                  className="h-[38px] px-[14px] rounded-[8px] text-[12px] font-medium cursor-pointer"
+                  style={{
+                    backgroundColor: "var(--surface-subtle)",
+                    color: "var(--text-warning)",
+                  }}
+                >
+                  Clear key
+                </button>
+              )}
+              <button
+                type="submit"
+                disabled={saving}
+                className="h-[38px] px-[20px] rounded-[8px] text-[12px] font-semibold cursor-pointer disabled:opacity-60"
+                style={{
+                  backgroundColor: "var(--accent-lime)",
+                  color: "var(--text-on-lime)",
+                }}
+              >
+                {saving ? "Saving..." : "Save & activate"}
+              </button>
+            </div>
           </div>
         </form>
 
@@ -417,6 +436,8 @@ export default function HelpModal({
                     const status = await getSupabaseAuthStatus();
                     setSbConfigured(status.configured);
                     setDbMessage("Supabase connected. Sign in or create an account below to sync across devices.");
+                  } catch (err) {
+                    setDbMessage(err instanceof Error ? err.message : "Invalid Supabase configuration.");
                   } finally {
                     setDbBusy(false);
                   }
